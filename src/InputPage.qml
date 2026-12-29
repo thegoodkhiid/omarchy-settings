@@ -85,13 +85,17 @@ ColumnLayout {
         }
 
         SettingsRow {
-            title: qsTr("Natural Mouse Scrolling")
-            subtitle: qsTr("Move content in the same direction as the scroll wheel.")
+            title: qsTr("Mouse Scroll Direction")
+            subtitle: qsTr("Choose classic wheel scrolling or inverted (natural) scrolling.")
 
-            Switch {
-                checked: backend.mouseNaturalScroll
-                focusPolicy: Qt.NoFocus
-                onToggled: backend.setMouseNaturalScroll(checked)
+            SegmentedBar {
+                objectName: "mouseScrollDirectionBar"
+                currentValue: backend.mouseNaturalScroll ? "inverted" : "classic"
+                options: [
+                    { value: "classic", label: qsTr("Classic") },
+                    { value: "inverted", label: qsTr("Inverted") }
+                ]
+                onSelected: function(v) { backend.setMouseNaturalScroll(v === "inverted") }
             }
         }
 
@@ -147,13 +151,17 @@ ColumnLayout {
         SettingsRow {
             enabled: backend.touchpadEnabled
             opacity: backend.touchpadEnabled ? 1.0 : 0.45
-            title: qsTr("Natural Touchpad Scrolling")
-            subtitle: qsTr("Swipe content in the same direction as your fingers.")
+            title: qsTr("Touchpad Scroll Direction")
+            subtitle: qsTr("Choose classic scrolling or inverted (natural) finger-direction scrolling.")
 
-            Switch {
-                checked: backend.touchpadNaturalScroll
-                focusPolicy: Qt.NoFocus
-                onToggled: backend.setTouchpadNaturalScroll(checked)
+            SegmentedBar {
+                objectName: "touchpadScrollDirectionBar"
+                currentValue: backend.touchpadNaturalScroll ? "inverted" : "classic"
+                options: [
+                    { value: "classic", label: qsTr("Classic") },
+                    { value: "inverted", label: qsTr("Inverted") }
+                ]
+                onSelected: function(v) { backend.setTouchpadNaturalScroll(v === "inverted") }
             }
         }
 

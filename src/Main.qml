@@ -126,7 +126,7 @@ ApplicationWindow {
             groupBreak: false,
             title: qsTr("Input & Devices"),
             subtitle: qsTr("Mouse sensitivity, acceleration, scroll speed, touchpad, and keyboard"),
-            keywords: "input mouse pointer speed sensitivity acceleration accel flat adaptive scroll scrolling natural left handed touchpad trackpad tap click palm touchscreen keyboard fn media keys restart hardware"
+            keywords: "input mouse pointer speed sensitivity acceleration accel flat adaptive scroll scrolling direction classic inverted natural left handed touchpad trackpad tap click palm touchscreen keyboard fn media keys restart hardware"
         },
         {
             id: "apps",
