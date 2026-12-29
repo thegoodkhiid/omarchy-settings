@@ -1,10 +1,12 @@
 #include "backend.h"
 
+#include <QClipboard>
 #include <QDateTime>
 #include <QDir>
 #include <QEventLoopLocker>
 #include <QFile>
 #include <QFileInfo>
+#include <QGuiApplication>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -924,6 +926,16 @@ QVariantList Backend::parseProcessesOutput(const QString &output) {
             break;
     }
     return list;
+}
+
+QString Backend::parseWindowsBootEntry(const QString &efibootmgrOutput) {
+    static const QRegularExpression re("^Boot([0-9A-Fa-f]{4})\\*?\\s+.*Windows Boot Manager");
+    for (const QString &raw : efibootmgrOutput.split('\n')) {
+        const auto m = re.match(raw.trimmed());
+        if (m.hasMatch())
+            return m.captured(1).toUpper();
+    }
+    return {};
 }
 
 // --- Local files ---
@@ -2138,6 +2150,16 @@ void Backend::refreshAbout() {
         if (res.ok()) {
             m_updateChannel = firstNonEmptyLine(res.stdoutText);
             emit aboutChanged();
+        }
+    });
+
+    runQuery("efibootmgr", {}, [this](const SystemRunner::Result &res) {
+        if (res.ok()) {
+            const QString num = parseWindowsBootEntry(res.stdoutText);
+            if (num != m_windowsBootNum) {
+                m_windowsBootNum = num;
+                emit aboutChanged();
+            }
         }
     });
 
@@ -3420,9 +3442,113 @@ void Backend::launchSecuritySetup(const QString &kind) {
 }
 
 void Backend::systemAction(const QString &action) {
-    if (action != "lock" && action != "logout" && action != "reboot" && action != "shutdown")
+    if (action != "lock" && action != "logout" && action != "reboot" && action != "shutdown" && action != "firmware")
         return;
     runAction("omarchy", {"system", action}, "", "");
+}
+
+void Backend::rebootToWindows() {
+    if (!m_runner || m_windowsBootNum.isEmpty()) {
+        setStatus("windowsNotFound", {}, true);
+        return;
+    }
+
+    const QStringList args{"efibootmgr", "--bootnext", m_windowsBootNum};
+    const QString reason = QStringLiteral("Settings needs permission to set Windows Boot Manager for the next boot");
+
+    const bool wasBusy = m_pendingOps > 0;
+    ++m_pendingOps;
+    if (!wasBusy)
+        emit busyChanged();
+
+    auto runBootNext = [this, args]() {
+        m_runner->run(
+            "pkexec", args,
+            [this](const SystemRunner::Result &res) {
+                m_pendingOps = std::max(0, m_pendingOps - 1);
+                if (m_pendingOps == 0)
+                    emit busyChanged();
+                if (!res.started) {
+                    setStatus("missingTool", "pkexec", true);
+                    return;
+                }
+                if (res.exitCode == 126 || res.exitCode == 127) {
+                    setStatus("authCancelled", {}, false);
+                    return;
+                }
+                if (res.exitCode != 0) {
+                    const QString detail = firstNonEmptyLine(res.stderrText.isEmpty() ? res.stdoutText : res.stderrText);
+                    setStatus("actionFailed", detail.isEmpty() ? QStringLiteral("efibootmgr") : detail, true);
+                    return;
+                }
+                runAction("omarchy", {"system", "reboot"}, "", "");
+            },
+            30000, true);
+    };
+
+    if (m_runner->hasExecutable("omarchy-shell")) {
+        m_runner->run("omarchy-shell", {"-q", "omarchy.polkit", "expect", args.join(' '), reason},
+                      [runBootNext](const SystemRunner::Result &) { runBootNext(); }, 3000, false);
+    } else {
+        runBootNext();
+    }
+}
+
+void Backend::setUpdateChannel(const QString &channel) {
+    if (channel != "stable" && channel != "rc" && channel != "edge")
+        return;
+    if (!m_runner)
+        return;
+
+    bool launched = false;
+    if (m_runner->hasExecutable("omarchy-launch-floating-terminal-with-presentation")) {
+        launched = m_runner->launchDetached("omarchy-launch-floating-terminal-with-presentation",
+                                            {QStringLiteral("omarchy-channel-set ") + channel});
+    } else if (m_runner->hasExecutable("xdg-terminal-exec")) {
+        launched = m_runner->launchDetached("xdg-terminal-exec", {"-e", "omarchy", "channel", "set", channel});
+    }
+
+    if (launched)
+        setStatus("channelSwitchLaunched", channel, false);
+    else
+        setStatus("missingTool", "omarchy-channel-set", true);
+}
+
+void Backend::updateFirmware() {
+    if (!m_runner)
+        return;
+
+    bool launched = false;
+    if (m_runner->hasExecutable("omarchy-launch-floating-terminal-with-presentation")) {
+        launched = m_runner->launchDetached("omarchy-launch-floating-terminal-with-presentation",
+                                            {"omarchy-update-firmware"});
+    } else if (m_runner->hasExecutable("xdg-terminal-exec")) {
+        launched = m_runner->launchDetached("xdg-terminal-exec", {"-e", "omarchy", "update", "firmware"});
+    }
+
+    if (launched)
+        setStatus("firmwareLaunched", {}, false);
+    else
+        setStatus("missingTool", "omarchy-update-firmware", true);
+}
+
+void Backend::copySystemInfo() {
+    const QString info = QStringLiteral(
+                             "OS: %1 %2 (channel: %3)\n"
+                             "Host: %4 (%5 %6)\n"
+                             "Kernel: %7\n"
+                             "CPU: %8 (%9 threads)\n"
+                             "GPU: %10\n"
+                             "Memory: %11 GB / %12 GB\n"
+                             "Storage (/): %13 GB / %14 GB\n")
+                             .arg(m_osName, m_omarchyVersion, m_updateChannel.isEmpty() ? QStringLiteral("stable") : m_updateChannel,
+                                  m_hostName, m_hardwareVendor, m_hardwareModel, m_kernelVersion, m_cpuModel,
+                                  QString::number(m_cpuCores), m_gpuModel, QString::number(m_memoryUsedGb, 'f', 1),
+                                  QString::number(m_memoryTotalGb, 'f', 1), QString::number(m_diskUsedGb, 'f', 1),
+                                  QString::number(m_diskTotalGb, 'f', 1));
+    if (auto *cb = QGuiApplication::clipboard())
+        cb->setText(info);
+    setStatus("systemInfoCopied", {}, false);
 }
 
 void Backend::checkForUpdates() {

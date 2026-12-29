@@ -197,6 +197,8 @@ class Backend : public QObject {
     Q_PROPERTY(QStringList availableUpdates READ availableUpdates NOTIFY aboutChanged)
     Q_PROPERTY(QString updateError READ updateError NOTIFY aboutChanged)
     Q_PROPERTY(qint64 lastUpdateCheckMs READ lastUpdateCheckMs NOTIFY aboutChanged)
+    Q_PROPERTY(bool hasWindowsBootEntry READ hasWindowsBootEntry NOTIFY aboutChanged)
+    Q_PROPERTY(QString windowsBootNum READ windowsBootNum NOTIFY aboutChanged)
 
 public:
     struct Paths {
@@ -388,6 +390,8 @@ public:
     QStringList availableUpdates() const { return m_availableUpdates; }
     QString updateError() const { return m_updateError; }
     qint64 lastUpdateCheckMs() const { return m_lastUpdateCheckMs; }
+    bool hasWindowsBootEntry() const { return !m_windowsBootNum.isEmpty(); }
+    QString windowsBootNum() const { return m_windowsBootNum; }
 
     // Invokable actions
     Q_INVOKABLE void dismissStatus();
@@ -538,8 +542,12 @@ public:
 
     // System Power & Update Actions
     Q_INVOKABLE void systemAction(const QString &action);
+    Q_INVOKABLE void rebootToWindows();
     Q_INVOKABLE void checkForUpdates();
     Q_INVOKABLE void runSystemUpdate();
+    Q_INVOKABLE void setUpdateChannel(const QString &channel);
+    Q_INVOKABLE void updateFirmware();
+    Q_INVOKABLE void copySystemInfo();
 
     // Pure parsing helpers exposed for thorough unit testing
     static QStringList splitNmcliLine(const QString &line);
@@ -560,6 +568,7 @@ public:
     static QVariantList parseKeybindingsOutput(const QString &output);
     static QVariantList parseBlockDevicesJson(const QString &jsonOutput);
     static QVariantList parseProcessesOutput(const QString &output);
+    static QString parseWindowsBootEntry(const QString &efibootmgrOutput);
 
 signals:
     void busyChanged();
@@ -820,4 +829,5 @@ private:
     QStringList m_availableUpdates;
     QString m_updateError;
     qint64 m_lastUpdateCheckMs = 0;
+    QString m_windowsBootNum;
 };

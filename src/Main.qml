@@ -183,7 +183,7 @@ ApplicationWindow {
             groupBreak: false,
             title: qsTr("About"),
             subtitle: qsTr("Device identity, hardware specifications, updates, and power actions"),
-            keywords: "about system info hardware cpu ram memory disk storage gpu kernel version uptime reboot shutdown logout lock update check updates upgrade channel"
+            keywords: "about system info hardware cpu ram memory disk storage gpu kernel version uptime reboot shutdown logout lock windows bios uefi firmware update check updates upgrade channel stable rc edge"
         }
     ]
 
@@ -257,6 +257,10 @@ ApplicationWindow {
         if (key === "bluetoothDisconnected") return qsTr("Bluetooth device disconnected")
         if (key === "restarted") return qsTr("Service restarted")
         if (key === "updateLaunched") return qsTr("Opened Omarchy Update in terminal")
+        if (key === "channelSwitchLaunched") return qsTr("Opened channel switch to %1 in terminal").arg(detail)
+        if (key === "firmwareLaunched") return qsTr("Opened firmware updater in terminal")
+        if (key === "systemInfoCopied") return qsTr("System information copied to clipboard")
+        if (key === "windowsNotFound") return qsTr("Windows Boot Manager was not found in UEFI boot entries")
         if (key === "appLaunched") return qsTr("Application launched")
         if (key === "appRemoved") return qsTr("Application removed")
         if (key === "pluginInstalled") return qsTr("Plugin installed and enabled")
@@ -848,6 +852,17 @@ ApplicationWindow {
                                 onRequestSystemAction: function(action, prompt) {
                                     win.openConfirm("systemAction", qsTr("Confirm Action"), prompt, action)
                                 }
+                                onRequestChannelSwitch: function(channel) {
+                                    win.openConfirm("switchChannel",
+                                                    qsTr("Switch Release Channel"),
+                                                    qsTr("Switch Omarchy to the \"%1\" channel and update packages in a terminal?").arg(channel),
+                                                    channel)
+                                }
+                                onRequestRebootToWindows: {
+                                    win.openConfirm("rebootWindows",
+                                                    qsTr("Reboot to Windows"),
+                                                    qsTr("Set Windows Boot Manager for the next boot and restart now?"))
+                                }
                             }
                         }
                     }
@@ -1273,6 +1288,10 @@ ApplicationWindow {
                 backend.deleteUserAccount(win.pendingConfirmArg1, true)
             else if (win.pendingConfirmKind === "endProcess")
                 backend.terminateProcess(Number(win.pendingConfirmArg1))
+            else if (win.pendingConfirmKind === "switchChannel")
+                backend.setUpdateChannel(win.pendingConfirmArg1)
+            else if (win.pendingConfirmKind === "rebootWindows")
+                backend.rebootToWindows()
         }
 
         ColumnLayout {

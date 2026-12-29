@@ -169,7 +169,7 @@ public:
                               "brightnessctl", "powerprofilesctl", "omarchy", "omarchy-shell",
                               "omarchy-hyprland-animations-off", "timedatectl", "hostnamectl", "lspci",
                               "checkupdates", "omarchy-launch-floating-terminal-with-presentation",
-                              "gtk-launch", "pkexec", "lsblk", "ps", "kill", "udisksctl"};
+                              "gtk-launch", "pkexec", "lsblk", "ps", "kill", "udisksctl", "efibootmgr"};
     QHash<QString, Result> responses;
     QStringList calls;
     QList<QPair<QString, QByteArray>> stdinCalls;
@@ -376,6 +376,8 @@ void seedFakeSystem(FakeSystemRunner &runner, const Backend::Paths &paths) {
 
     runner.stub("omarchy", {"version"}, "4.6.3\n");
     runner.stub("omarchy", {"channel", "current"}, "stable\n");
+    runner.stub("efibootmgr", {},
+                "BootCurrent: 0001\nBoot0000* Windows Boot Manager\tHD(1,GPT,abc)/\\EFI\\Microsoft\\Boot\\bootmgfw.efi\nBoot0001* Omarchy Boot\n");
     runner.stub("hostnamectl", {"--json=short"},
                 R"({"Hostname":"omarchy-box","OperatingSystemPrettyName":"Omarchy","KernelRelease":"6.14.0","HardwareVendor":"Acme","HardwareModel":"Workstation 16"})");
     runner.stub("lspci", {}, "00:02.0 VGA compatible controller: Demo GPU (rev 01)\n");
@@ -530,6 +532,28 @@ private slots:
         QVERIFY(runner.detachedCalls.contains("omarchy-launch-floating-terminal-with-presentation omarchy-update"));
         QCOMPARE(backend.statusKey(), QString("updateLaunched"));
         QCOMPARE(backend.statusIsError(), false);
+
+        // Channel switch & firmware update launch in floating terminal
+        backend.setUpdateChannel("rc");
+        QVERIFY(runner.detachedCalls.contains(
+            "omarchy-launch-floating-terminal-with-presentation omarchy-channel-set rc"));
+        QCOMPARE(backend.statusKey(), QString("channelSwitchLaunched"));
+
+        backend.updateFirmware();
+        QVERIFY(runner.detachedCalls.contains(
+            "omarchy-launch-floating-terminal-with-presentation omarchy-update-firmware"));
+
+        // Windows Boot Manager detection, Reboot to Windows, and Reboot to BIOS
+        QCOMPARE(backend.hasWindowsBootEntry(), true);
+        QCOMPARE(backend.windowsBootNum(), QString("0000"));
+        runner.calls.clear();
+        backend.rebootToWindows();
+        QVERIFY(runner.calls.contains("pkexec efibootmgr --bootnext 0000"));
+        QVERIFY(runner.calls.contains("omarchy system reboot"));
+
+        runner.calls.clear();
+        backend.systemAction("firmware");
+        QVERIFY(runner.calls.contains("omarchy system firmware"));
 
         // Offline / failure case
         runner.stub("omarchy", {"update", "available"}, "", 2, "Could not check for Omarchy updates");

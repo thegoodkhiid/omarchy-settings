@@ -6,6 +6,8 @@ import QtQuick.Layouts
 ColumnLayout {
     id: page
     signal requestSystemAction(string action, string label)
+    signal requestChannelSwitch(string channel)
+    signal requestRebootToWindows()
 
     Layout.fillWidth: true
     spacing: 12
@@ -231,9 +233,49 @@ ColumnLayout {
                 }
             }
         }
+
+        SettingsRow {
+            title: qsTr("Release Channel")
+            subtitle: qsTr("Choose which Omarchy update stream to follow (switches in terminal).")
+
+            SegmentedBar {
+                objectName: "updateChannelBar"
+                currentValue: backend.updateChannel !== "" ? backend.updateChannel : "stable"
+                options: [
+                    { value: "stable", label: qsTr("Stable") },
+                    { value: "rc", label: qsTr("RC") },
+                    { value: "edge", label: qsTr("Edge") }
+                ]
+                onSelected: function(v) { page.requestChannelSwitch(v) }
+            }
+        }
+
+        SettingsRow {
+            title: qsTr("System Firmware")
+            subtitle: qsTr("Check for and install BIOS, UEFI, and device firmware updates via fwupd.")
+
+            AccentButton {
+                text: qsTr("Update Firmware")
+                onClicked: backend.updateFirmware()
+            }
+        }
     }
 
-    SectionHeader { text: qsTr("HARDWARE SPECIFICATIONS") }
+    RowLayout {
+        Layout.fillWidth: true
+        Layout.topMargin: 10
+
+        SectionHeader {
+            Layout.topMargin: 0
+            Layout.bottomMargin: 0
+            text: qsTr("HARDWARE SPECIFICATIONS")
+        }
+
+        AccentButton {
+            text: qsTr("Copy Info")
+            onClicked: backend.copySystemInfo()
+        }
+    }
 
     SettingsCard {
         SettingsRow {
@@ -314,7 +356,7 @@ ColumnLayout {
         }
     }
 
-    SectionHeader { text: qsTr("SESSION & POWER") }
+    SectionHeader { text: qsTr("SESSION & BOOT") }
 
     SettingsCard {
         SettingsRow {
@@ -341,6 +383,27 @@ ColumnLayout {
                 danger: true
                 text: qsTr("Shut Down")
                 onClicked: page.requestSystemAction("shutdown", qsTr("Shut down this computer now?"))
+            }
+        }
+
+        SettingsRow {
+            title: qsTr("Boot Options")
+            subtitle: backend.hasWindowsBootEntry
+                      ? qsTr("Restart once into Windows Boot Manager or enter UEFI/BIOS firmware setup.")
+                      : qsTr("Restart directly into your computer's UEFI/BIOS firmware setup.")
+
+            AccentButton {
+                objectName: "rebootWindowsButton"
+                visible: backend.hasWindowsBootEntry
+                highlighted: true
+                text: qsTr("Reboot to Windows")
+                onClicked: page.requestRebootToWindows()
+            }
+
+            AccentButton {
+                objectName: "rebootFirmwareButton"
+                text: qsTr("Reboot to BIOS")
+                onClicked: page.requestSystemAction("firmware", qsTr("Restart into BIOS/UEFI firmware setup now?"))
             }
         }
     }

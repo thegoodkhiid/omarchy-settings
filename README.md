@@ -18,7 +18,7 @@ A modern, keyboard-first desktop settings application for [Omarchy](https://omar
 - **Language & Region** — Switch Omarchy's display language live, reset regional formats, and view time zone and NTP sync status.
 - **Apps & Plugins** — Pick default browser, terminal, editor, dictation backend, and coding agent; browse, launch, and remove installed applications; and enable, install from Git, update, clone, reload, or remove Omarchy shell plugins.
 - **Users & Accounts** — Manage your user profile picture (`~/.face`, via `xdg-desktop-portal`), display name, login password, fingerprint / FIDO2 / disk encryption security setup, and system user accounts.
-- **About** — Device identity, Omarchy & system update checker with one-click terminal updater, CPU, GPU, memory, storage, kernel, uptime, and confirmed session power actions (Lock, Log Out, Reboot, Shut Down).
+- **About** — Device identity, Omarchy & system update checker with release channel switcher (`Stable` / `RC` / `Edge`), firmware updater, one-click Copy System Info, CPU, GPU, memory, storage, kernel, uptime, and confirmed session/boot actions (Lock, Log Out, Reboot, **Reboot to Windows**, **Reboot to BIOS**, Shut Down).
 
 ## Keyboard Shortcuts
 
