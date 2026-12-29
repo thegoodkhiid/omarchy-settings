@@ -165,9 +165,11 @@ class FakeSystemRunner : public SystemRunner {
 public:
     QSet<QString> executables{"nmcli", "bluetoothctl", "wpctl", "pactl", "hyprctl",
                               "brightnessctl", "powerprofilesctl", "omarchy", "omarchy-shell",
-                              "omarchy-hyprland-animations-off", "timedatectl", "hostnamectl", "lspci"};
+                              "omarchy-hyprland-animations-off", "timedatectl", "hostnamectl", "lspci",
+                              "checkupdates", "omarchy-launch-floating-terminal-with-presentation"};
     QHash<QString, Result> responses;
     QStringList calls;
+    QStringList detachedCalls;
 
     static QString keyFor(const QString &program, const QStringList &args) {
         return args.isEmpty() ? program : (program + " " + args.join(' '));
@@ -201,6 +203,13 @@ public:
     }
 
     bool hasExecutable(const QString &program) const override { return executables.contains(program); }
+
+    bool launchDetached(const QString &program, const QStringList &args) override {
+        if (!executables.contains(program))
+            return false;
+        detachedCalls << keyFor(program, args);
+        return true;
+    }
 };
 
 Backend::Paths tempPaths(const QTemporaryDir &dir) {
@@ -245,8 +254,8 @@ void seedFakeSystem(FakeSystemRunner &runner, const Backend::Paths &paths) {
     runner.stub("pactl", {"-f", "json", "list", "sources"},
                 R"([{"name":"alsa_speaker.monitor","description":"Monitor"},{"name":"alsa_mic","description":"Built-in Microphone"}])");
 
-    runner.stub("hyprctl", {"monitors", "-j"},
-                R"([{"name":"eDP-1","description":"Built-in Panel","width":2560,"height":1600,"refreshRate":120.0,"scale":1.5,"transform":0,"focused":true,"vrr":false,"disabled":false}])");
+    runner.stub("hyprctl", {"monitors", "all", "-j"},
+                R"([{"id":0,"name":"eDP-1","description":"Built-in Panel","width":2560,"height":1600,"refreshRate":120.0,"scale":1.5,"transform":0,"focused":true,"vrr":false,"disabled":false,"mirrorOf":"none"},{"id":1,"name":"HDMI-A-1","description":"Studio Display","width":2560,"height":1440,"refreshRate":144.0,"scale":1.0,"transform":0,"focused":false,"vrr":false,"disabled":false,"mirrorOf":"none"}])");
     runner.stub("brightnessctl", {"-m", "info"}, "intel_backlight,backlight,750,75%,1000\n");
     runner.stub("omarchy", {"display", "text", "size"}, "text size: 13 px\n");
     runner.stub("omarchy", {"toggle", "nightlight", "--status"}, R"({"enabled":true,"temperature":4000})");
@@ -283,6 +292,7 @@ void seedFakeSystem(FakeSystemRunner &runner, const Backend::Paths &paths) {
     runner.stub("omarchy", {"default", "agent"}, "agy\n");
 
     runner.stub("omarchy", {"version"}, "4.6.3\n");
+    runner.stub("omarchy", {"channel", "current"}, "stable\n");
     runner.stub("hostnamectl", {"--json=short"},
                 R"({"Hostname":"omarchy-box","OperatingSystemPrettyName":"Omarchy","KernelRelease":"6.14.0","HardwareVendor":"Acme","HardwareModel":"Workstation 16"})");
     runner.stub("lspci", {}, "00:02.0 VGA compatible controller: Demo GPU (rev 01)\n");
@@ -332,14 +342,118 @@ private slots:
         QCOMPARE(inputs[0].toMap().value("isDefault").toBool(), true);
     }
 
-    void parsesMonitorsJson() {
-        const QString json = R"([{"name":"DP-1","description":"Pro Display","width":3840,"height":2160,"refreshRate":143.98,"scale":1.5,"transform":1,"focused":true,"vrr":true,"disabled":false}])";
-        const QVariantList mons = Backend::parseMonitors(json);
-        QCOMPARE(mons.size(), 1);
-        const QVariantMap m = mons[0].toMap();
-        QCOMPARE(m.value("name").toString(), QString("DP-1"));
-        QCOMPARE(m.value("refreshRate").toInt(), 144);
-        QCOMPARE(m.value("rotation").toInt(), 90);
+    void parsesMonitorsJsonAndDisplayModes() {
+        const QString extendedJson = R"([
+            {"id":1,"name":"HDMI-A-1","description":"Pro Display","width":3840,"height":2160,"refreshRate":143.98,"scale":1.5,"transform":1,"focused":true,"vrr":true,"disabled":false,"mirrorOf":"none"},
+            {"id":0,"name":"eDP-2","description":"Laptop Panel","width":1920,"height":1200,"refreshRate":165.0,"scale":1.0,"transform":0,"focused":false,"vrr":false,"disabled":false,"mirrorOf":"none"}
+        ])";
+        const QVariantList mons = Backend::parseMonitors(extendedJson);
+        QCOMPARE(mons.size(), 2);
+        // Built-in display is ordered first as Primary (Display 1), external as Secondary (Display 2).
+        QCOMPARE(mons[0].toMap().value("name").toString(), QString("eDP-2"));
+        QCOMPARE(mons[0].toMap().value("isPrimary").toBool(), true);
+        QCOMPARE(mons[0].toMap().value("displayNumber").toInt(), 1);
+        QCOMPARE(mons[1].toMap().value("name").toString(), QString("HDMI-A-1"));
+        QCOMPARE(mons[1].toMap().value("isPrimary").toBool(), false);
+        QCOMPARE(mons[1].toMap().value("displayNumber").toInt(), 2);
+        QCOMPARE(mons[1].toMap().value("refreshRate").toInt(), 144);
+        QCOMPARE(mons[1].toMap().value("rotation").toInt(), 90);
+        QCOMPARE(Backend::inferDisplayMode(mons), QString("extend"));
+
+        // Mirrored state
+        const QString mirroredJson = R"([
+            {"id":0,"name":"eDP-2","width":1920,"height":1200,"refreshRate":165,"scale":1,"transform":0,"disabled":false,"mirrorOf":"none"},
+            {"id":1,"name":"HDMI-A-1","width":1920,"height":1200,"refreshRate":60,"scale":1,"transform":0,"disabled":false,"mirrorOf":"eDP-2"}
+        ])";
+        const QVariantList mirrored = Backend::parseMonitors(mirroredJson);
+        QCOMPARE(mirrored[1].toMap().value("mirrored").toBool(), true);
+        QCOMPARE(Backend::inferDisplayMode(mirrored), QString("duplicate"));
+
+        // Single (primary only)
+        const QString singleJson = R"([
+            {"id":0,"name":"eDP-2","width":1920,"height":1200,"refreshRate":165,"scale":1,"transform":0,"disabled":false,"mirrorOf":"none"},
+            {"id":1,"name":"HDMI-A-1","width":2560,"height":1440,"refreshRate":144,"scale":1,"transform":0,"disabled":true,"mirrorOf":"none"}
+        ])";
+        QCOMPARE(Backend::inferDisplayMode(Backend::parseMonitors(singleJson)), QString("primary"));
+
+        // Second display only
+        const QString secondOnlyJson = R"([
+            {"id":0,"name":"eDP-2","width":1920,"height":1200,"refreshRate":165,"scale":1,"transform":0,"disabled":true,"mirrorOf":"none"},
+            {"id":1,"name":"HDMI-A-1","width":2560,"height":1440,"refreshRate":144,"scale":1,"transform":0,"disabled":false,"mirrorOf":"none"}
+        ])";
+        QCOMPARE(Backend::inferDisplayMode(Backend::parseMonitors(secondOnlyJson)), QString("secondary"));
+    }
+
+    void backendSwitchesDisplayModesCleanly() {
+        QTemporaryDir dir;
+        FakeSystemRunner runner;
+        const Backend::Paths paths = tempPaths(dir);
+        seedFakeSystem(runner, paths);
+
+        Backend backend(&runner, paths, false);
+        backend.refreshAll();
+        QCOMPARE(backend.displayMode(), QString("extend"));
+
+        runner.calls.clear();
+        backend.setDisplayMode("duplicate");
+        QVERIFY(runner.calls.contains("omarchy hyprland monitor internal mirror on"));
+
+        runner.calls.clear();
+        backend.setDisplayMode("primary");
+        QVERIFY(runner.calls.contains("omarchy hyprland monitor internal mirror off"));
+        QVERIFY(runner.calls.contains("hyprctl keyword monitor HDMI-A-1,disable"));
+
+        runner.calls.clear();
+        backend.setDisplayMode("secondary");
+        QVERIFY(runner.calls.contains("omarchy hyprland monitor internal off"));
+
+        runner.calls.clear();
+        backend.setDisplayMode("extend");
+        QVERIFY(runner.calls.contains("omarchy hyprland monitor internal mirror off"));
+        QVERIFY(runner.calls.contains("omarchy hyprland monitor internal on"));
+    }
+
+    void backendChecksAndLaunchesUpdates() {
+        QTemporaryDir dir;
+        FakeSystemRunner runner;
+        const Backend::Paths paths = tempPaths(dir);
+        seedFakeSystem(runner, paths);
+
+        Backend backend(&runner, paths, false);
+        backend.refreshAll();
+        QCOMPARE(backend.updateChannel(), QString("stable"));
+        QCOMPARE(backend.updateState(), QString("idle"));
+
+        // Up-to-date check
+        runner.stub("omarchy", {"update", "available"}, "Omarchy is up to date\n", 1);
+        runner.stub("checkupdates", {"--nocolor"}, "", 2);
+        backend.checkForUpdates();
+        QCOMPARE(backend.updateState(), QString("upToDate"));
+        QCOMPARE(backend.pendingPackageUpdates(), 0);
+        QVERIFY(backend.lastUpdateCheckMs() > 0);
+
+        // Available updates (with Omarchy + system packages, deduplicated)
+        runner.stub("omarchy", {"update", "available"}, "omarchy 4.6.3-1 -> 4.6.4-1\n", 0);
+        runner.stub("checkupdates", {"--nocolor"},
+                    "omarchy 4.6.3-1 -> 4.6.4-1\nlinux 7.3.11-2 -> 7.3.12-1\nmesa 25.1.0-1 -> 25.1.1-1\n", 0);
+        backend.checkForUpdates();
+        QCOMPARE(backend.updateState(), QString("available"));
+        QCOMPARE(backend.omarchyUpdateInfo(), QString("omarchy 4.6.3-1 -> 4.6.4-1"));
+        QCOMPARE(backend.pendingPackageUpdates(), 3);
+        QCOMPARE(backend.availableUpdates().size(), 3);
+
+        // Launch Omarchy update in floating terminal
+        backend.runSystemUpdate();
+        QVERIFY(runner.detachedCalls.contains("omarchy-launch-floating-terminal-with-presentation omarchy-update"));
+        QCOMPARE(backend.statusKey(), QString("updateLaunched"));
+        QCOMPARE(backend.statusIsError(), false);
+
+        // Offline / failure case
+        runner.stub("omarchy", {"update", "available"}, "", 2, "Could not check for Omarchy updates");
+        runner.stub("checkupdates", {"--nocolor"}, "", 1, "cannot reach mirror");
+        backend.checkForUpdates();
+        QCOMPARE(backend.updateState(), QString("error"));
+        QVERIFY(!backend.updateError().isEmpty());
     }
 
     void backendRefreshesAllDomainsFromRunnerAndFiles() {
@@ -367,7 +481,8 @@ private slots:
         QCOMPARE(backend.audioOutputs().size(), 1);
         QCOMPARE(backend.audioInputs().size(), 1);
 
-        QCOMPARE(backend.monitors().size(), 1);
+        QCOMPARE(backend.monitors().size(), 2);
+        QCOMPARE(backend.displayMode(), QString("extend"));
         QCOMPARE(backend.brightnessAvailable(), true);
         QCOMPARE(backend.brightness(), 75);
         QCOMPARE(backend.textSize(), 13);

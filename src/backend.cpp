@@ -1,5 +1,6 @@
 #include "backend.h"
 
+#include <QDateTime>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
@@ -48,6 +49,10 @@ int rotationFromTransform(int transform) {
     case 3: return 270;
     default: return 0;
     }
+}
+
+bool isInternalConnector(const QString &name) {
+    return name.startsWith("eDP-") || name.startsWith("LVDS-") || name.startsWith("DSI-");
 }
 
 } // namespace
@@ -182,6 +187,58 @@ void Backend::runAction(const QString &program, const QStringList &args, const Q
                 refreshSection(refreshTarget);
         },
         timeoutMs, true);
+}
+
+void Backend::runSequence(const QList<CommandStep> &steps, const QString &successKey,
+                          const QString &refreshTarget, int timeoutMs) {
+    if (!m_runner || steps.isEmpty())
+        return;
+
+    const bool wasBusy = m_pendingOps > 0;
+    ++m_pendingOps;
+    if (!wasBusy)
+        emit busyChanged();
+
+    auto execStep = std::make_shared<std::function<void(int)>>();
+    *execStep = [this, steps, successKey, refreshTarget, timeoutMs, execStep](int index) {
+        if (index >= steps.size()) {
+            m_pendingOps = std::max(0, m_pendingOps - 1);
+            if (m_pendingOps == 0)
+                emit busyChanged();
+            if (!successKey.isEmpty())
+                setStatus(successKey, {}, false);
+            if (!refreshTarget.isEmpty())
+                refreshSection(refreshTarget);
+            return;
+        }
+
+        const CommandStep step = steps[index];
+        m_runner->run(
+            step.program, step.args,
+            [this, step, index, refreshTarget, execStep](const SystemRunner::Result &result) {
+                if (!result.ok() && !step.ignoreFailure) {
+                    m_pendingOps = std::max(0, m_pendingOps - 1);
+                    if (m_pendingOps == 0)
+                        emit busyChanged();
+                    if (!result.started)
+                        setStatus("missingTool", step.program, true);
+                    else if (result.timedOut)
+                        setStatus("commandTimedOut", step.program, true);
+                    else {
+                        const QString detail = firstNonEmptyLine(
+                            result.stderrText.isEmpty() ? result.stdoutText : result.stderrText);
+                        setStatus("actionFailed", detail.isEmpty() ? step.program : detail, true);
+                    }
+                    if (!refreshTarget.isEmpty())
+                        refreshSection(refreshTarget);
+                    return;
+                }
+                (*execStep)(index + 1);
+            },
+            timeoutMs, true);
+    };
+
+    (*execStep)(0);
 }
 
 void Backend::refreshAll() {
@@ -374,8 +431,11 @@ QVariantList Backend::parseMonitors(const QString &jsonOutput) {
 
     for (const QJsonValue &val : doc.array()) {
         const QJsonObject obj = val.toObject();
+        const QString name = obj.value("name").toString();
+        const QString mirrorOf = obj.value("mirrorOf").toString();
         QVariantMap mon;
-        mon["name"] = obj.value("name").toString();
+        mon["id"] = obj.value("id").toInt();
+        mon["name"] = name;
         mon["description"] = obj.value("description").toString();
         mon["make"] = obj.value("make").toString();
         mon["model"] = obj.value("model").toString();
@@ -387,9 +447,58 @@ QVariantList Backend::parseMonitors(const QString &jsonOutput) {
         mon["focused"] = obj.value("focused").toBool();
         mon["vrr"] = obj.value("vrr").toBool();
         mon["disabled"] = obj.value("disabled").toBool();
+        mon["mirrorOf"] = mirrorOf;
+        mon["mirrored"] = !mirrorOf.isEmpty() && mirrorOf != "none";
+        mon["isInternal"] = isInternalConnector(name);
         list << mon;
     }
+
+    // Order the built-in display first when present, then by Hyprland id so
+    // Primary (Display 1) and Secondary (Display 2+) stay stable even when one
+    // display is disabled.
+    std::stable_sort(list.begin(), list.end(), [](const QVariant &a, const QVariant &b) {
+        const QVariantMap ma = a.toMap();
+        const QVariantMap mb = b.toMap();
+        if (ma["isInternal"].toBool() != mb["isInternal"].toBool())
+            return ma["isInternal"].toBool();
+        return ma["id"].toInt() < mb["id"].toInt();
+    });
+
+    for (int i = 0; i < list.size(); ++i) {
+        QVariantMap mon = list[i].toMap();
+        mon["displayNumber"] = i + 1;
+        mon["isPrimary"] = (i == 0);
+        mon["role"] = (i == 0) ? QStringLiteral("primary") : QStringLiteral("secondary");
+        list[i] = mon;
+    }
+
     return list;
+}
+
+QString Backend::inferDisplayMode(const QVariantList &monitors) {
+    if (monitors.size() < 2)
+        return QStringLiteral("primary");
+
+    const bool primaryActive = !monitors[0].toMap().value("disabled").toBool();
+    bool anySecondaryActive = false;
+    bool anyMirrored = false;
+    for (int i = 0; i < monitors.size(); ++i) {
+        const QVariantMap mon = monitors[i].toMap();
+        if (mon.value("mirrored").toBool())
+            anyMirrored = true;
+        if (i >= 1 && !mon.value("disabled").toBool())
+            anySecondaryActive = true;
+    }
+
+    if (anyMirrored)
+        return QStringLiteral("duplicate");
+    if (primaryActive && anySecondaryActive)
+        return QStringLiteral("extend");
+    if (primaryActive && !anySecondaryActive)
+        return QStringLiteral("primary");
+    if (!primaryActive && anySecondaryActive)
+        return QStringLiteral("secondary");
+    return QStringLiteral("extend");
 }
 
 // --- Local files ---
@@ -695,9 +804,10 @@ void Backend::refreshSound() {
 }
 
 void Backend::refreshDisplay() {
-    runQuery("hyprctl", {"monitors", "-j"}, [this](const SystemRunner::Result &res) {
+    runQuery("hyprctl", {"monitors", "all", "-j"}, [this](const SystemRunner::Result &res) {
         if (res.ok()) {
             m_monitors = parseMonitors(res.stdoutText);
+            m_displayMode = inferDisplayMode(m_monitors);
             emit displayChanged();
         }
     });
@@ -1014,6 +1124,13 @@ void Backend::refreshAbout() {
         }
     });
 
+    runQuery("omarchy", {"channel", "current"}, [this](const SystemRunner::Result &res) {
+        if (res.ok()) {
+            m_updateChannel = firstNonEmptyLine(res.stdoutText);
+            emit aboutChanged();
+        }
+    });
+
     runQuery("hostnamectl", {"--json=short"}, [this](const SystemRunner::Result &res) {
         if (!res.ok())
             return;
@@ -1196,6 +1313,78 @@ void Backend::setMonitorRotation(const QString &monitor, int degrees) {
     runAction("omarchy",
               {"hyprland", "monitor", "rotate", "--monitor", monitor, QString::number(degrees)},
               "saved", "display");
+}
+
+void Backend::setDisplayMode(const QString &mode) {
+    if (m_monitors.size() < 2)
+        return;
+    if (mode != "primary" && mode != "duplicate" && mode != "extend" && mode != "secondary")
+        return;
+
+    const QVariantMap primary = m_monitors[0].toMap();
+    const QString primaryName = primary.value("name").toString();
+    const bool primaryInternal = primary.value("isInternal").toBool();
+    QStringList secondaries;
+    QStringList disabledSecondaries;
+    for (int i = 1; i < m_monitors.size(); ++i) {
+        const QVariantMap sec = m_monitors[i].toMap();
+        const QString name = sec.value("name").toString();
+        secondaries << name;
+        if (sec.value("disabled").toBool())
+            disabledSecondaries << name;
+    }
+
+    m_displayMode = mode;
+    emit displayChanged();
+
+    QList<CommandStep> steps;
+    if (mode == "extend") {
+        if (primaryInternal) {
+            steps << CommandStep{"omarchy", {"hyprland", "monitor", "internal", "mirror", "off"}, true};
+            steps << CommandStep{"omarchy", {"hyprland", "monitor", "internal", "on"}, true};
+            for (const QString &sec : disabledSecondaries)
+                steps << CommandStep{"hyprctl", {"keyword", "monitor", sec + ",preferred,auto,1"}, false};
+        } else {
+            steps << CommandStep{"hyprctl", {"keyword", "monitor", primaryName + ",preferred,auto,1"}, false};
+            for (const QString &sec : secondaries)
+                steps << CommandStep{"hyprctl", {"keyword", "monitor", sec + ",preferred,auto,1"}, false};
+        }
+    } else if (mode == "duplicate") {
+        if (primaryInternal) {
+            // Ensure disabled secondary displays are active first so Omarchy's
+            // mirror script discovers them via `hyprctl monitors -j`.
+            for (const QString &sec : disabledSecondaries)
+                steps << CommandStep{"hyprctl", {"keyword", "monitor", sec + ",preferred,auto,1"}, true};
+            steps << CommandStep{"omarchy", {"hyprland", "monitor", "internal", "on"}, true};
+            steps << CommandStep{"omarchy", {"hyprland", "monitor", "internal", "mirror", "on"}, false};
+        } else {
+            steps << CommandStep{"hyprctl", {"keyword", "monitor", primaryName + ",preferred,auto,1"}, false};
+            for (const QString &sec : secondaries)
+                steps << CommandStep{"hyprctl", {"keyword", "monitor", sec + ",preferred,auto,1,mirror," + primaryName}, false};
+        }
+    } else if (mode == "primary") {
+        if (primaryInternal) {
+            steps << CommandStep{"omarchy", {"hyprland", "monitor", "internal", "mirror", "off"}, true};
+            steps << CommandStep{"omarchy", {"hyprland", "monitor", "internal", "on"}, true};
+        } else {
+            steps << CommandStep{"hyprctl", {"keyword", "monitor", primaryName + ",preferred,auto,1"}, false};
+        }
+        for (const QString &sec : secondaries)
+            steps << CommandStep{"hyprctl", {"keyword", "monitor", sec + ",disable"}, false};
+    } else if (mode == "secondary") {
+        // Re-enable disabled secondary displays before turning off the primary
+        // so we never leave the user without an active screen.
+        for (const QString &sec : disabledSecondaries)
+            steps << CommandStep{"hyprctl", {"keyword", "monitor", sec + ",preferred,auto,1"}, false};
+        if (primaryInternal) {
+            steps << CommandStep{"omarchy", {"hyprland", "monitor", "internal", "mirror", "off"}, true};
+            steps << CommandStep{"omarchy", {"hyprland", "monitor", "internal", "off"}, false};
+        } else {
+            steps << CommandStep{"hyprctl", {"keyword", "monitor", primaryName + ",disable"}, false};
+        }
+    }
+
+    runSequence(steps, "saved", "display");
 }
 
 void Backend::setTheme(const QString &name) {
@@ -1432,4 +1621,112 @@ void Backend::systemAction(const QString &action) {
     if (action != "lock" && action != "logout" && action != "reboot" && action != "shutdown")
         return;
     runAction("omarchy", {"system", action}, "", "");
+}
+
+void Backend::checkForUpdates() {
+    if (!m_runner || m_updateState == "checking")
+        return;
+
+    m_updateState = "checking";
+    m_updateError.clear();
+    emit aboutChanged();
+
+    struct CheckState {
+        bool omarchyDone = false;
+        bool pkgsDone = false;
+        bool omarchyFailed = false;
+        bool pkgsFailed = false;
+        QString omarchyLine;
+        QString errorDetail;
+        QStringList packages;
+    };
+    auto state = std::make_shared<CheckState>();
+
+    auto finalize = [this, state]() {
+        if (!state->omarchyDone || !state->pkgsDone)
+            return;
+
+        QStringList combined = state->packages;
+        if (!state->omarchyLine.isEmpty() && !combined.contains(state->omarchyLine))
+            combined.prepend(state->omarchyLine);
+
+        m_omarchyUpdateInfo = state->omarchyLine;
+        m_availableUpdates = combined;
+        m_pendingPackageUpdates = combined.size();
+        m_lastUpdateCheckMs = QDateTime::currentMSecsSinceEpoch();
+
+        if (!combined.isEmpty()) {
+            m_updateState = "available";
+            m_updateError.clear();
+        } else if (state->omarchyFailed && state->pkgsFailed) {
+            m_updateState = "error";
+            m_updateError = state->errorDetail.isEmpty() ? QStringLiteral("checkupdates") : state->errorDetail;
+        } else {
+            m_updateState = "upToDate";
+            m_updateError.clear();
+        }
+        emit aboutChanged();
+    };
+
+    runQuery(
+        "omarchy", {"update", "available"},
+        [state, finalize](const SystemRunner::Result &res) {
+            state->omarchyDone = true;
+            if (!res.started || res.timedOut) {
+                state->omarchyFailed = true;
+                state->errorDetail = QStringLiteral("omarchy");
+            } else if (res.exitCode == 0) {
+                state->omarchyLine = firstNonEmptyLine(res.stdoutText);
+            } else if (res.exitCode == 2) {
+                state->omarchyFailed = true;
+                state->errorDetail = firstNonEmptyLine(res.stderrText.isEmpty() ? res.stdoutText : res.stderrText);
+            }
+            // Exit code 1 means Omarchy is up to date.
+            finalize();
+        },
+        30000);
+
+    if (m_runner->hasExecutable("checkupdates")) {
+        runQuery(
+            "checkupdates", {"--nocolor"},
+            [state, finalize](const SystemRunner::Result &res) {
+                state->pkgsDone = true;
+                if (!res.started || res.timedOut) {
+                    state->pkgsFailed = true;
+                    if (state->errorDetail.isEmpty())
+                        state->errorDetail = QStringLiteral("checkupdates");
+                } else if (res.exitCode == 0) {
+                    state->packages = nonEmptyLines(res.stdoutText);
+                } else if (res.exitCode != 2) {
+                    // checkupdates exits 2 when no updates are available.
+                    state->pkgsFailed = true;
+                    if (state->errorDetail.isEmpty())
+                        state->errorDetail = firstNonEmptyLine(res.stderrText);
+                }
+                finalize();
+            },
+            30000);
+    } else {
+        state->pkgsDone = true;
+        state->pkgsFailed = true;
+        finalize();
+    }
+}
+
+void Backend::runSystemUpdate() {
+    if (!m_runner)
+        return;
+
+    bool launched = false;
+    if (m_runner->hasExecutable("omarchy-launch-floating-terminal-with-presentation")) {
+        launched = m_runner->launchDetached("omarchy-launch-floating-terminal-with-presentation",
+                                            {"omarchy-update"});
+    } else if (m_runner->hasExecutable("xdg-terminal-exec")) {
+        launched = m_runner->launchDetached("xdg-terminal-exec", {"-e", "omarchy", "update"});
+    }
+
+    if (launched)
+        setStatus("updateLaunched", {}, false);
+    else
+        setStatus("missingTool", "omarchy-update", true);
 }

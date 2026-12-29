@@ -34,6 +34,7 @@ public:
                      int timeoutMs = 15000, bool keepAlive = false) = 0;
 
     virtual bool hasExecutable(const QString &program) const = 0;
+    virtual bool launchDetached(const QString &program, const QStringList &args) = 0;
 };
 
 // Production runner backed by asynchronous QProcess instances.
@@ -47,4 +48,5 @@ public:
     void run(const QString &program, const QStringList &args, Callback callback,
              int timeoutMs = 15000, bool keepAlive = false) override;
     bool hasExecutable(const QString &program) const override;
+    bool launchDetached(const QString &program, const QStringList &args) override;
 };

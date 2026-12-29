@@ -7,7 +7,7 @@ A modern, keyboard-first desktop settings application for [Omarchy](https://omar
 - **Wi-Fi & Network** — Toggle Wi-Fi, inspect active interfaces, scan and connect to wireless networks (with password dialog), switch DNS presets (Automatic / Cloudflare / Google), pin Wi-Fi bands, and restart Wi-Fi.
 - **Bluetooth** — Toggle Bluetooth power and discoverability, connect or disconnect paired devices, and restart BlueZ.
 - **Sound** — Adjust output and microphone volume, mute/unmute, switch active PipeWire output and input devices.
-- **Display** — View connected monitors, adjust screen brightness, toggle Night Light, scale desktop text size (9–20 px), and set per-monitor scaling and rotation.
+- **Display** — View connected displays with Primary/Secondary identifiers, switch display modes (`Single`, `Duplicate`, `Extend`, `Second Only`), adjust screen brightness, toggle Night Light, scale desktop text size (9–20 px), and set per-monitor scaling and rotation.
 - **Appearance** — Switch Omarchy themes live, cycle wallpapers, configure window corners, window transparency, animations, monospace font, and app icon set.
 - **Desktop & Shell** — Toggle status bar visibility, move the bar and dock, configure dock auto-hide and bar surface style, toggle Fullscreen Desktop, and restart the shell.
 - **Notifications & Focus** — Toggle Do Not Disturb, idle screensaver, and crash capture notifications.
@@ -15,7 +15,7 @@ A modern, keyboard-first desktop settings application for [Omarchy](https://omar
 - **Input & Devices** — Toggle touchpad and touchscreen, switch top-row keyboard keys, and restart trackpad or audio stacks.
 - **Language & Region** — Switch Omarchy's display language live, reset regional formats, and view time zone and NTP sync status.
 - **Default Apps** — Pick default browser, terminal, editor, dictation backend, and coding agent.
-- **About** — Device identity, CPU, GPU, memory, storage, kernel, uptime, and confirmed session power actions (Lock, Log Out, Reboot, Shut Down).
+- **About** — Device identity, Omarchy & system update checker with one-click terminal updater, CPU, GPU, memory, storage, kernel, uptime, and confirmed session power actions (Lock, Log Out, Reboot, Shut Down).
 
 ## Keyboard Shortcuts
 

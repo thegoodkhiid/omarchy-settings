@@ -15,6 +15,10 @@ bool ProcessSystemRunner::hasExecutable(const QString &program) const {
     return !QStandardPaths::findExecutable(program).isEmpty();
 }
 
+bool ProcessSystemRunner::launchDetached(const QString &program, const QStringList &args) {
+    return QProcess::startDetached(program, args);
+}
+
 void ProcessSystemRunner::run(const QString &program, const QStringList &args, Callback callback,
                               int timeoutMs, bool keepAlive) {
     // Keep the process alive independently of the window when a write command

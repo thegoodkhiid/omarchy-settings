@@ -59,7 +59,7 @@ ApplicationWindow {
             color: theme.colors.yellow || theme.accent,
             title: qsTr("Display"),
             subtitle: qsTr("Monitors, brightness, Night Light, scaling, and text size"),
-            keywords: "display monitor screen brightness night light warm scale rotation resolution text size font"
+            keywords: "display monitor screen brightness night light warm scale rotation resolution text size font primary secondary mirror duplicate extend single"
         },
         {
             id: "appearance",
@@ -123,7 +123,7 @@ ApplicationWindow {
             color: theme.accent,
             title: qsTr("About"),
             subtitle: qsTr("Device identity, hardware specifications, and session power actions"),
-            keywords: "about system info hardware cpu ram memory disk storage gpu kernel version uptime reboot shutdown logout lock"
+            keywords: "about system info hardware cpu ram memory disk storage gpu kernel version uptime reboot shutdown logout lock update check updates upgrade channel"
         }
     ]
 
@@ -177,6 +177,7 @@ ApplicationWindow {
         if (key === "bluetoothConnected") return qsTr("Bluetooth device connected")
         if (key === "bluetoothDisconnected") return qsTr("Bluetooth device disconnected")
         if (key === "restarted") return qsTr("Service restarted")
+        if (key === "updateLaunched") return qsTr("Opened Omarchy Update in terminal")
         if (key === "missingTool") return qsTr("Required tool not found: %1").arg(detail)
         if (key === "commandTimedOut") return qsTr("Command timed out: %1").arg(detail)
         if (key === "actionFailed") return qsTr("Action failed: %1").arg(detail)

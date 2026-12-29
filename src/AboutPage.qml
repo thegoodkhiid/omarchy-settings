@@ -108,6 +108,131 @@ ColumnLayout {
         }
     }
 
+    SectionHeader { text: qsTr("SOFTWARE UPDATE") }
+
+    SettingsCard {
+        SettingsRow {
+            topDivider: false
+            title: qsTr("Omarchy & System Updates")
+            subtitle: {
+                void translator.language
+                if (backend.updateState === "checking")
+                    return qsTr("Checking for Omarchy and system package updates…")
+                if (backend.updateState === "available") {
+                    if (backend.omarchyUpdateInfo !== "" && backend.pendingPackageUpdates > 1)
+                        return qsTr("%1 • %Ln updates available", "", backend.pendingPackageUpdates).arg(backend.omarchyUpdateInfo)
+                    return qsTr("%Ln updates available", "", backend.pendingPackageUpdates)
+                }
+                if (backend.updateState === "upToDate") {
+                    const checked = backend.lastUpdateCheckMs > 0
+                                    ? new Date(backend.lastUpdateCheckMs).toLocaleTimeString(Qt.locale(), Locale.ShortFormat)
+                                    : ""
+                    return checked !== ""
+                           ? qsTr("Your system is up to date • Checked at %1").arg(checked)
+                           : qsTr("Your system is up to date")
+                }
+                if (backend.updateState === "error")
+                    return qsTr("Could not check for updates: %1").arg(backend.updateError)
+                return backend.updateChannel !== ""
+                       ? qsTr("Release channel: %1").arg(backend.updateChannel)
+                       : qsTr("Check for Omarchy and system package updates.")
+            }
+
+            BusyIndicator {
+                visible: backend.updateState === "checking"
+                running: backend.updateState === "checking"
+                implicitWidth: 24
+                implicitHeight: 24
+            }
+
+            Rectangle {
+                visible: backend.updateState === "upToDate" || backend.updateState === "available"
+                implicitWidth: updBadgeLabel.implicitWidth + 16
+                implicitHeight: 24
+                radius: Math.min(4, theme.radius)
+                color: backend.updateState === "upToDate"
+                       ? Qt.alpha(theme.colors.green || theme.accent, 0.20)
+                       : Qt.alpha(theme.accent, 0.20)
+
+                Label {
+                    id: updBadgeLabel
+                    anchors.centerIn: parent
+                    text: backend.updateState === "upToDate" ? qsTr("Up to date") : qsTr("Updates available")
+                    font.pixelSize: 11
+                    font.weight: Font.DemiBold
+                    color: backend.updateState === "upToDate" ? (theme.colors.green || theme.accent) : theme.accent
+                }
+            }
+
+            AccentButton {
+                objectName: "checkUpdatesButton"
+                highlighted: backend.updateState !== "available"
+                enabled: backend.updateState !== "checking"
+                text: backend.updateState === "checking" ? qsTr("Checking…") : qsTr("Check for Updates")
+                onClicked: backend.checkForUpdates()
+            }
+
+            AccentButton {
+                objectName: "runUpdateButton"
+                visible: backend.updateState === "available"
+                highlighted: true
+                text: qsTr("Update Now")
+                onClicked: backend.runSystemUpdate()
+            }
+        }
+
+        // Pending updates summary list (up to 6 packages)
+        Item {
+            visible: backend.updateState === "available" && backend.availableUpdates.length > 0
+            Layout.fillWidth: true
+            implicitHeight: pkgListCol.implicitHeight + 24
+
+            Rectangle {
+                anchors.top: parent.top
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.leftMargin: 16
+                anchors.rightMargin: 16
+                height: 1
+                color: theme.light ? Qt.rgba(0, 0, 0, 0.07) : Qt.rgba(1, 1, 1, 0.07)
+            }
+
+            ColumnLayout {
+                id: pkgListCol
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.top: parent.top
+                anchors.margins: 16
+                spacing: 4
+
+                Repeater {
+                    model: backend.availableUpdates.slice(0, 6)
+                    delegate: Label {
+                        required property string modelData
+                        Layout.fillWidth: true
+                        text: modelData
+                        font.pixelSize: 12
+                        font.family: "monospace"
+                        color: theme.colors.muted
+                        horizontalAlignment: Text.AlignLeft
+                        elide: Text.ElideRight
+                    }
+                }
+
+                Label {
+                    visible: backend.availableUpdates.length > 6
+                    Layout.fillWidth: true
+                    Layout.topMargin: 2
+                    text: qsTr("and %Ln more", "", backend.availableUpdates.length - 6)
+                    font.pixelSize: 12
+                    font.weight: Font.Medium
+                    color: theme.accent
+                    horizontalAlignment: Text.AlignLeft
+                }
+            }
+        }
+    }
+
     SectionHeader { text: qsTr("HARDWARE SPECIFICATIONS") }
 
     SettingsCard {

@@ -51,6 +51,7 @@ class Backend : public QObject {
 
     // Display
     Q_PROPERTY(QVariantList monitors READ monitors NOTIFY displayChanged)
+    Q_PROPERTY(QString displayMode READ displayMode NOTIFY displayChanged)
     Q_PROPERTY(bool brightnessAvailable READ brightnessAvailable NOTIFY displayChanged)
     Q_PROPERTY(int brightness READ brightness NOTIFY displayChanged)
     Q_PROPERTY(int textSize READ textSize NOTIFY displayChanged)
@@ -127,6 +128,13 @@ class Backend : public QObject {
     Q_PROPERTY(double diskTotalGb READ diskTotalGb NOTIFY aboutChanged)
     Q_PROPERTY(double diskUsedGb READ diskUsedGb NOTIFY aboutChanged)
     Q_PROPERTY(qint64 uptimeSeconds READ uptimeSeconds NOTIFY aboutChanged)
+    Q_PROPERTY(QString updateState READ updateState NOTIFY aboutChanged)
+    Q_PROPERTY(QString updateChannel READ updateChannel NOTIFY aboutChanged)
+    Q_PROPERTY(QString omarchyUpdateInfo READ omarchyUpdateInfo NOTIFY aboutChanged)
+    Q_PROPERTY(int pendingPackageUpdates READ pendingPackageUpdates NOTIFY aboutChanged)
+    Q_PROPERTY(QStringList availableUpdates READ availableUpdates NOTIFY aboutChanged)
+    Q_PROPERTY(QString updateError READ updateError NOTIFY aboutChanged)
+    Q_PROPERTY(qint64 lastUpdateCheckMs READ lastUpdateCheckMs NOTIFY aboutChanged)
 
 public:
     struct Paths {
@@ -176,6 +184,7 @@ public:
     QVariantList audioInputs() const { return m_audioInputs; }
 
     QVariantList monitors() const { return m_monitors; }
+    QString displayMode() const { return m_displayMode; }
     bool brightnessAvailable() const { return m_brightnessAvailable; }
     int brightness() const { return m_brightness; }
     int textSize() const { return m_textSize; }
@@ -244,6 +253,13 @@ public:
     double diskTotalGb() const { return m_diskTotalGb; }
     double diskUsedGb() const { return m_diskUsedGb; }
     qint64 uptimeSeconds() const { return m_uptimeSeconds; }
+    QString updateState() const { return m_updateState; }
+    QString updateChannel() const { return m_updateChannel; }
+    QString omarchyUpdateInfo() const { return m_omarchyUpdateInfo; }
+    int pendingPackageUpdates() const { return m_pendingPackageUpdates; }
+    QStringList availableUpdates() const { return m_availableUpdates; }
+    QString updateError() const { return m_updateError; }
+    qint64 lastUpdateCheckMs() const { return m_lastUpdateCheckMs; }
 
     // Invokable actions
     Q_INVOKABLE void dismissStatus();
@@ -281,6 +297,7 @@ public:
     Q_INVOKABLE void setNightLightEnabled(bool enabled);
     Q_INVOKABLE void setMonitorScale(const QString &monitor, double scale);
     Q_INVOKABLE void setMonitorRotation(const QString &monitor, int degrees);
+    Q_INVOKABLE void setDisplayMode(const QString &mode);
 
     // Appearance
     Q_INVOKABLE void setTheme(const QString &name);
@@ -327,8 +344,10 @@ public:
     Q_INVOKABLE void setDefaultDictation(const QString &dictation);
     Q_INVOKABLE void setDefaultAgent(const QString &agent);
 
-    // System Power Actions
+    // System Power & Update Actions
     Q_INVOKABLE void systemAction(const QString &action);
+    Q_INVOKABLE void checkForUpdates();
+    Q_INVOKABLE void runSystemUpdate();
 
     // Pure parsing helpers exposed for thorough unit testing
     static QStringList splitNmcliLine(const QString &line);
@@ -337,6 +356,7 @@ public:
     static QVariantList parseAudioDevices(const QString &jsonOutput, const QString &defaultName, bool skipMonitors);
     static bool parseWpctlVolume(const QString &output, int *percent, bool *muted);
     static QVariantList parseMonitors(const QString &jsonOutput);
+    static QString inferDisplayMode(const QVariantList &monitors);
 
 signals:
     void busyChanged();
@@ -360,6 +380,13 @@ private:
     void runQuery(const QString &program, const QStringList &args, SystemRunner::Callback callback, int timeoutMs = 10000);
     void runAction(const QString &program, const QStringList &args, const QString &successKey,
                    const QString &refreshTarget, int timeoutMs = 15000);
+    struct CommandStep {
+        QString program;
+        QStringList args;
+        bool ignoreFailure = false;
+    };
+    void runSequence(const QList<CommandStep> &steps, const QString &successKey,
+                     const QString &refreshTarget, int timeoutMs = 15000);
     void setStatus(const QString &key, const QString &detail, bool isError);
 
     void refreshNetwork(bool rescanWifi = false);
@@ -425,6 +452,7 @@ private:
 
     // Display
     QVariantList m_monitors;
+    QString m_displayMode = "primary";
     bool m_brightnessAvailable = false;
     int m_brightness = 100;
     int m_textSize = 12;
@@ -501,4 +529,11 @@ private:
     double m_diskTotalGb = 0.0;
     double m_diskUsedGb = 0.0;
     qint64 m_uptimeSeconds = 0;
+    QString m_updateState = "idle";
+    QString m_updateChannel;
+    QString m_omarchyUpdateInfo;
+    int m_pendingPackageUpdates = 0;
+    QStringList m_availableUpdates;
+    QString m_updateError;
+    qint64 m_lastUpdateCheckMs = 0;
 };
