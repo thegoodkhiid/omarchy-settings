@@ -744,6 +744,42 @@ private slots:
         QVERIFY(runner.calls.contains("hyprctl keyword input:sensitivity 0.00"));
     }
 
+    void themeInstallParsesUrlsAndCommands() {
+        QCOMPARE(Backend::extractThemeRepoUrl("https://github.com/omacom/omarchy-demo-theme"),
+                 QString("https://github.com/omacom/omarchy-demo-theme"));
+        QCOMPARE(Backend::extractThemeRepoUrl("git@github.com:omacom/omarchy-demo-theme.git"),
+                 QString("git@github.com:omacom/omarchy-demo-theme.git"));
+        QCOMPARE(Backend::extractThemeRepoUrl("omarchy theme install https://github.com/omacom/omarchy-demo-theme"),
+                 QString("https://github.com/omacom/omarchy-demo-theme"));
+        QCOMPARE(Backend::extractThemeRepoUrl("omarchy-theme-install \"https://github.com/omacom/omarchy-demo-theme\""),
+                 QString("https://github.com/omacom/omarchy-demo-theme"));
+        QCOMPARE(Backend::extractThemeRepoUrl("omacom/omarchy-demo-theme"),
+                 QString("https://github.com/omacom/omarchy-demo-theme"));
+        QCOMPARE(Backend::extractThemeRepoUrl("--upload-pack=evil"), QString());
+        QCOMPARE(Backend::extractThemeRepoUrl("not a url; rm -rf /"), QString());
+
+        QTemporaryDir dir;
+        FakeSystemRunner runner;
+        const Backend::Paths paths = tempPaths(dir);
+        seedFakeSystem(runner, paths);
+        Backend backend(&runner, paths, false);
+
+        backend.installTheme("invalid input!");
+        QCOMPARE(backend.statusKey(), QString("invalidThemeSource"));
+        QCOMPARE(backend.statusIsError(), true);
+
+        runner.calls.clear();
+        backend.installTheme("omarchy theme install https://github.com/omacom/omarchy-demo-theme");
+        QVERIFY(runner.calls.contains("omarchy theme install https://github.com/omacom/omarchy-demo-theme"));
+        QCOMPARE(backend.statusKey(), QString("themeInstalled"));
+        QCOMPARE(backend.statusIsError(), false);
+
+        runner.calls.clear();
+        backend.updateThemes();
+        QVERIFY(runner.calls.contains("omarchy theme update"));
+        QCOMPARE(backend.statusKey(), QString("themesUpdated"));
+    }
+
     void backendRefreshesAllDomainsFromRunnerAndFiles() {
         QTemporaryDir dir;
         FakeSystemRunner runner;

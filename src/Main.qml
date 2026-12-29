@@ -41,6 +41,7 @@ ApplicationWindow {
                                    || wifiPasswordDialog.opened
                                    || confirmActionDialog.opened
                                    || installPluginDialog.opened
+                                   || installThemeDialog.opened
                                    || editNameDialog.opened
                                    || changePasswordDialog.opened
                                    || addUserDialog.opened
@@ -215,6 +216,9 @@ ApplicationWindow {
     function translatedStatus(key, detail) {
         if (key === "saved") return qsTr("Settings updated")
         if (key === "themeApplied") return qsTr("Theme applied")
+        if (key === "themeInstalled") return qsTr("Theme installed and applied")
+        if (key === "themesUpdated") return qsTr("Installed themes updated")
+        if (key === "invalidThemeSource") return qsTr("Enter a valid GitHub URL, owner/repo, or omarchy theme install command")
         if (key === "wallpaperChanged") return qsTr("Switched to next wallpaper")
         if (key === "wifiOn") return qsTr("Wi-Fi turned on")
         if (key === "wifiOff") return qsTr("Wi-Fi turned off")
@@ -740,7 +744,9 @@ ApplicationWindow {
                             BluetoothPage {}
                             SoundPage {}
                             DisplayPage {}
-                            AppearancePage {}
+                            AppearancePage {
+                                onRequestInstallTheme: installThemeDialog.open()
+                            }
                             ShellPage {}
                             NotificationsPage {}
                             PowerPage {}
@@ -844,6 +850,52 @@ ApplicationWindow {
                 placeholderText: qsTr("Password")
                 echoMode: TextInput.Password
                 onAccepted: wifiPasswordDialog.accept()
+            }
+        }
+    }
+
+    // Install Theme from GitHub URL or install command Dialog
+    Dialog {
+        id: installThemeDialog
+        objectName: "installThemeDialog"
+        anchors.centerIn: Overlay.overlay
+        modal: true
+        title: qsTr("Install Theme")
+        Material.roundedScale: theme.radius
+        background: Rectangle {
+            color: theme.background
+            border.color: theme.colors.selection
+            radius: theme.radius
+        }
+        standardButtons: Dialog.Ok | Dialog.Cancel
+        onOpened: {
+            themeSourceField.text = ""
+            themeSourceField.forceActiveFocus()
+        }
+        onAccepted: {
+            if (themeSourceField.text.trim() !== "")
+                backend.installTheme(themeSourceField.text.trim())
+        }
+
+        ColumnLayout {
+            implicitWidth: 420
+            spacing: 12
+            LayoutMirroring.enabled: win.rightToLeft
+            LayoutMirroring.childrenInherit: true
+
+            Label {
+                Layout.fillWidth: true
+                text: qsTr("Paste a GitHub repository link, owner/repo, or full omarchy theme install command.")
+                wrapMode: Text.Wrap
+                color: theme.colors.muted
+                font.pixelSize: 13
+            }
+
+            TextField {
+                id: themeSourceField
+                Layout.fillWidth: true
+                placeholderText: "https://github.com/user/omarchy-theme"
+                onAccepted: installThemeDialog.accept()
             }
         }
     }

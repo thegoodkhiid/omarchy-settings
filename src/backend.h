@@ -369,6 +369,8 @@ public:
 
     // Appearance
     Q_INVOKABLE void setTheme(const QString &name);
+    Q_INVOKABLE void installTheme(const QString &source);
+    Q_INVOKABLE void updateThemes();
     Q_INVOKABLE void nextWallpaper();
     Q_INVOKABLE void setWallpaper(const QString &path);
     Q_INVOKABLE void setWallpaperScaling(const QString &mode);
@@ -465,6 +467,7 @@ public:
     static QVariantList parsePluginsJson(const QString &jsonOutput);
     static QVariantList parseUsersFromPasswd(const QString &passwdContent, const QString &groupContent,
                                              const QString &currentUser, int avatarRev);
+    static QString extractThemeRepoUrl(const QString &input);
 
 signals:
     void busyChanged();

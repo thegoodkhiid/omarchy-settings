@@ -754,6 +754,36 @@ QVariantList Backend::parseUsersFromPasswd(const QString &passwdContent, const Q
     return users;
 }
 
+QString Backend::extractThemeRepoUrl(const QString &input) {
+    QString text = input.trimmed();
+    if (text.isEmpty() || text.contains('\n') || text.contains('\r'))
+        return {};
+
+    // Accept pasted Omarchy install commands like `omarchy theme install <url>`
+    // or `omarchy-theme-install <url>` by extracting the URL argument safely.
+    static const QRegularExpression cmdPrefix("^(?:omarchy\\s+theme\\s+install|omarchy-theme-install)\\s+(.+)$");
+    if (const auto m = cmdPrefix.match(text); m.hasMatch())
+        text = m.captured(1).trimmed();
+
+    if ((text.startsWith('"') && text.endsWith('"')) || (text.startsWith('\'') && text.endsWith('\'')))
+        text = text.mid(1, text.size() - 2).trimmed();
+
+    if (text.isEmpty() || text.startsWith('-') || text.contains(QRegularExpression("\\s")))
+        return {};
+
+    if (text.startsWith("https://") || text.startsWith("http://")
+        || text.startsWith("git@") || text.startsWith("ssh://")) {
+        return text;
+    }
+
+    // Allow concise GitHub `owner/repo` shorthand.
+    static const QRegularExpression githubShorthand("^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$");
+    if (githubShorthand.match(text).hasMatch())
+        return QStringLiteral("https://github.com/") + text;
+
+    return {};
+}
+
 // --- Local files ---
 
 void Backend::readLocalToggles() {
@@ -1936,6 +1966,19 @@ void Backend::setTheme(const QString &name) {
     m_currentTheme = name;
     emit appearanceChanged();
     runAction("omarchy", {"theme", "set", name}, "themeApplied", "appearance", 20000);
+}
+
+void Backend::installTheme(const QString &source) {
+    const QString url = extractThemeRepoUrl(source);
+    if (url.isEmpty()) {
+        setStatus("invalidThemeSource", {}, true);
+        return;
+    }
+    runAction("omarchy", {"theme", "install", url}, "themeInstalled", "appearance", 60000);
+}
+
+void Backend::updateThemes() {
+    runAction("omarchy", {"theme", "update"}, "themesUpdated", "appearance", 60000);
 }
 
 void Backend::nextWallpaper() {

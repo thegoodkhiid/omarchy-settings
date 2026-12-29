@@ -4,6 +4,9 @@ import QtQuick.Controls.Material
 import QtQuick.Layouts
 
 ColumnLayout {
+    id: page
+    signal requestInstallTheme()
+
     Layout.fillWidth: true
     spacing: 12
 
@@ -232,6 +235,23 @@ ColumnLayout {
                     if (idx >= 0 && idx < backend.availableThemes.length)
                         backend.setTheme(backend.availableThemes[idx])
                 }
+            }
+        }
+
+        SettingsRow {
+            title: qsTr("Install New Theme")
+            subtitle: qsTr("Add a community theme from a GitHub link or Omarchy install command.")
+
+            AccentButton {
+                text: qsTr("Update Themes")
+                onClicked: backend.updateThemes()
+            }
+
+            AccentButton {
+                objectName: "installThemeButton"
+                highlighted: true
+                text: qsTr("Install Theme…")
+                onClicked: page.requestInstallTheme()
             }
         }
     }
