@@ -7,6 +7,7 @@
         <file alias="SegmentedBar.qml">SegmentedBar.qml</file>
         <file alias="AccentButton.qml">AccentButton.qml</file>
         <file alias="CategoryGlyph.qml">CategoryGlyph.qml</file>
+        <file alias="UserAvatar.qml">UserAvatar.qml</file>
         <file alias="NetworkPage.qml">NetworkPage.qml</file>
         <file alias="BluetoothPage.qml">BluetoothPage.qml</file>
         <file alias="SoundPage.qml">SoundPage.qml</file>
@@ -16,8 +17,9 @@
         <file alias="NotificationsPage.qml">NotificationsPage.qml</file>
         <file alias="PowerPage.qml">PowerPage.qml</file>
         <file alias="InputPage.qml">InputPage.qml</file>
+        <file alias="AppsPage.qml">AppsPage.qml</file>
+        <file alias="UsersPage.qml">UsersPage.qml</file>
         <file alias="LanguagePage.qml">LanguagePage.qml</file>
-        <file alias="DefaultsPage.qml">DefaultsPage.qml</file>
         <file alias="AboutPage.qml">AboutPage.qml</file>
         <file alias="settings.svg">../share/settings.svg</file>
         <file alias="i18n/en.json">i18n/en.json</file>

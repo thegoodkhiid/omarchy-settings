@@ -8,13 +8,14 @@ A modern, keyboard-first desktop settings application for [Omarchy](https://omar
 - **Bluetooth** — Toggle Bluetooth power and discoverability, connect or disconnect paired devices, and restart BlueZ.
 - **Sound** — Adjust output and microphone volume, mute/unmute, switch active PipeWire output and input devices.
 - **Display** — View connected displays with Primary/Secondary identifiers, switch display modes (`Single`, `Duplicate`, `Extend`, `Second Only`), adjust screen brightness, toggle Night Light, scale desktop text size (9–20 px), and set per-monitor scaling and rotation.
-- **Appearance** — Switch Omarchy themes live, cycle wallpapers, configure window corners, window transparency, animations, monospace font, and app icon set.
+- **Appearance** — Live wallpaper preview, theme wallpaper strip, custom image picker (via `xdg-desktop-portal`), wallpaper scaling (`Fill` / `Fit` / `Stretch` / `Center` / `Tile`), compact theme dropdown, window corners, window transparency, animations, monospace font, and app icon set.
 - **Desktop & Shell** — Toggle status bar visibility, move the bar and dock, configure dock auto-hide and bar surface style, toggle Fullscreen Desktop, and restart the shell.
 - **Notifications & Focus** — Toggle Do Not Disturb, idle screensaver, and crash capture notifications.
 - **Power & Battery** — Inspect live battery and AC state, switch power profiles (`Power Saver` / `Balanced` / `Performance`), toggle Stay Awake and suspend, and edit idle screensaver & lock timers atomically.
 - **Input & Devices** — Toggle touchpad and touchscreen, switch top-row keyboard keys, and restart trackpad or audio stacks.
 - **Language & Region** — Switch Omarchy's display language live, reset regional formats, and view time zone and NTP sync status.
-- **Default Apps** — Pick default browser, terminal, editor, dictation backend, and coding agent.
+- **Apps & Plugins** — Pick default browser, terminal, editor, dictation backend, and coding agent; browse, launch, and remove installed applications; and enable, install from Git, update, clone, reload, or remove Omarchy shell plugins.
+- **Users & Accounts** — Manage your user profile picture (`~/.face`, via `xdg-desktop-portal`), display name, login password, fingerprint / FIDO2 / disk encryption security setup, and system user accounts.
 - **About** — Device identity, Omarchy & system update checker with one-click terminal updater, CPU, GPU, memory, storage, kernel, uptime, and confirmed session power actions (Lock, Log Out, Reboot, Shut Down).
 
 ## Keyboard Shortcuts

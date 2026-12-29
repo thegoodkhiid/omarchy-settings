@@ -10,6 +10,7 @@
 #include <QTimer>
 #include <QUrl>
 
+#include "avatarprovider.h"
 #include "backend.h"
 #include "theme.h"
 #include "translator.h"
@@ -36,6 +37,9 @@ int main(int argc, char *argv[]) {
     Backend backend;
 
     QQmlApplicationEngine engine;
+    auto *avatarProvider = new AvatarImageProvider();
+    backend.setAvatarProvider(avatarProvider);
+    engine.addImageProvider(QStringLiteral("avatar"), avatarProvider);
     QObject::connect(&translator, &Translator::changed, &engine, &QQmlEngine::retranslate);
     engine.rootContext()->setContextProperty("translator", &translator);
     engine.rootContext()->setContextProperty("theme", &theme);

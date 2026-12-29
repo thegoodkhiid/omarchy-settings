@@ -33,6 +33,11 @@ public:
     virtual void run(const QString &program, const QStringList &args, Callback callback,
                      int timeoutMs = 15000, bool keepAlive = false) = 0;
 
+    // Runs `program` and writes `stdinData` to its standard input pipe before
+    // closing stdin (used for sensitive inputs like chpasswd without argv exposure).
+    virtual void runWithInput(const QString &program, const QStringList &args, const QByteArray &stdinData,
+                              Callback callback, int timeoutMs = 30000, bool keepAlive = true) = 0;
+
     virtual bool hasExecutable(const QString &program) const = 0;
     virtual bool launchDetached(const QString &program, const QStringList &args) = 0;
 };
@@ -47,6 +52,8 @@ public:
 
     void run(const QString &program, const QStringList &args, Callback callback,
              int timeoutMs = 15000, bool keepAlive = false) override;
+    void runWithInput(const QString &program, const QStringList &args, const QByteArray &stdinData,
+                      Callback callback, int timeoutMs = 30000, bool keepAlive = true) override;
     bool hasExecutable(const QString &program) const override;
     bool launchDetached(const QString &program, const QStringList &args) override;
 };

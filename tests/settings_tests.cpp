@@ -13,7 +13,9 @@
 #include <QTemporaryDir>
 #include <QtTest>
 
+#include "avatarprovider.h"
 #include "backend.h"
+#include "filepicker.h"
 #include "systemrunner.h"
 #include "theme.h"
 #include "translator.h"
@@ -166,9 +168,11 @@ public:
     QSet<QString> executables{"nmcli", "bluetoothctl", "wpctl", "pactl", "hyprctl",
                               "brightnessctl", "powerprofilesctl", "omarchy", "omarchy-shell",
                               "omarchy-hyprland-animations-off", "timedatectl", "hostnamectl", "lspci",
-                              "checkupdates", "omarchy-launch-floating-terminal-with-presentation"};
+                              "checkupdates", "omarchy-launch-floating-terminal-with-presentation",
+                              "gtk-launch", "pkexec"};
     QHash<QString, Result> responses;
     QStringList calls;
+    QList<QPair<QString, QByteArray>> stdinCalls;
     QStringList detachedCalls;
 
     static QString keyFor(const QString &program, const QStringList &args) {
@@ -186,8 +190,15 @@ public:
     }
 
     void run(const QString &program, const QStringList &args, Callback callback, int, bool) override {
+        runWithInput(program, args, {}, std::move(callback), 0, false);
+    }
+
+    void runWithInput(const QString &program, const QStringList &args, const QByteArray &stdinData,
+                      Callback callback, int, bool) override {
         const QString key = keyFor(program, args);
         calls << key;
+        if (!stdinData.isEmpty())
+            stdinCalls << qMakePair(key, stdinData);
         Result r;
         if (responses.contains(key)) {
             r = responses.value(key);
@@ -212,6 +223,19 @@ public:
     }
 };
 
+class FakeFilePicker : public FilePicker {
+public:
+    QString nextPath;
+    QString nextError;
+    QString lastTitle;
+
+    void openImage(const QString &title, Callback callback) override {
+        lastTitle = title;
+        if (callback)
+            callback(nextPath, nextError);
+    }
+};
+
 Backend::Paths tempPaths(const QTemporaryDir &dir) {
     Backend::Paths p;
     p.shellJson = dir.filePath("config/omarchy/shell.json");
@@ -221,6 +245,14 @@ Backend::Paths tempPaths(const QTemporaryDir &dir) {
     p.procUptime = dir.filePath("proc/uptime");
     p.procCpuinfo = dir.filePath("proc/cpuinfo");
     p.themeCurrentDir = dir.filePath("state/omarchy/current");
+    p.userBackgroundsDir = dir.filePath("config/omarchy/backgrounds");
+    p.wallpaperStateJson = dir.filePath("state/omarchy/settings-wallpaper.json");
+    p.scaledWallpaperOutput = dir.filePath("state/omarchy/settings-wallpaper-scaled.png");
+    p.userAppsDir = dir.filePath("local/share/applications");
+    p.systemAppsDir = dir.filePath("usr/share/applications");
+    p.etcPasswd = dir.filePath("etc/passwd");
+    p.etcGroup = dir.filePath("etc/group");
+    p.userFaceFile = dir.filePath("home/face.png");
     return p;
 }
 
@@ -290,6 +322,17 @@ void seedFakeSystem(FakeSystemRunner &runner, const Backend::Paths &paths) {
     runner.stub("omarchy", {"default", "editor"}, "plain\n");
     runner.stub("omarchy", {"default", "dictation"}, "superwhisper\n");
     runner.stub("omarchy", {"default", "agent"}, "agy\n");
+    runner.stub("omarchy", {"plugin", "list", "--json"},
+                R"([{"id":"omarchy.clock","name":"Clock","kinds":["bar-widget"],"enabled":true,"active":true,"canDisable":true,"firstParty":true,"clonedFrom":""},{"id":"user.demo","name":"Demo Widget","kinds":["bar-widget","service"],"enabled":true,"active":false,"canDisable":true,"firstParty":false,"clonedFrom":""}])");
+
+    write(paths.etcPasswd, "root:x:0:0:root:/root:/bin/bash\nalex:x:1000:1000:Alex Demo,,,:/home/alex:/usr/bin/bash\nguest:x:1001:1001:Guest User:/home/guest:/usr/bin/bash\n");
+    write(paths.etcGroup, "wheel:x:998:alex\n");
+    write(paths.systemAppsDir + "/firefox.desktop",
+          "[Desktop Entry]\nType=Application\nName=Firefox\nComment=Web Browser\nExec=firefox %u\n");
+    write(paths.userAppsDir + "/hey.desktop",
+          "[Desktop Entry]\nType=Application\nName=HEY\nComment=Email\nExec=omarchy-launch-webapp https://app.hey.com\n");
+    write(paths.systemAppsDir + "/hidden.desktop",
+          "[Desktop Entry]\nType=Application\nName=Hidden\nNoDisplay=true\nExec=true\n");
 
     runner.stub("omarchy", {"version"}, "4.6.3\n");
     runner.stub("omarchy", {"channel", "current"}, "stable\n");
@@ -454,6 +497,186 @@ private slots:
         backend.checkForUpdates();
         QCOMPARE(backend.updateState(), QString("error"));
         QVERIFY(!backend.updateError().isEmpty());
+    }
+
+    void wallpaperScalingPickerAndPreview() {
+        // Pure composition helper produces expected pixels for Fit, Center, Stretch, Tile.
+        QImage src(20, 20, QImage::Format_RGB32);
+        src.fill(QColor("#ff0000"));
+        const QColor bg("#101010");
+
+        const QImage fit = Backend::composeScaledWallpaper(src, QSize(100, 40), "fit", bg);
+        QCOMPARE(fit.size(), QSize(100, 40));
+        QCOMPARE(fit.pixelColor(50, 20), QColor("#ff0000"));
+        QCOMPARE(fit.pixelColor(2, 20), bg);
+
+        const QImage center = Backend::composeScaledWallpaper(src, QSize(100, 40), "center", bg);
+        QCOMPARE(center.pixelColor(50, 20), QColor("#ff0000"));
+        QCOMPARE(center.pixelColor(10, 20), bg);
+
+        const QImage stretch = Backend::composeScaledWallpaper(src, QSize(100, 40), "stretch", bg);
+        QCOMPARE(stretch.pixelColor(2, 2), QColor("#ff0000"));
+
+        const QImage tile = Backend::composeScaledWallpaper(src, QSize(100, 40), "tile", bg);
+        QCOMPARE(tile.pixelColor(95, 35), QColor("#ff0000"));
+
+        // Backend discovers theme wallpapers, opens picker, and scales off-thread cleanly.
+        QTemporaryDir dir;
+        FakeSystemRunner runner;
+        FakeFilePicker picker;
+        const Backend::Paths paths = tempPaths(dir);
+        seedFakeSystem(runner, paths);
+
+        const QString bgDir = paths.themeCurrentDir + "/theme/backgrounds";
+        QVERIFY(QDir().mkpath(bgDir));
+        const QString img1 = bgDir + "/1-sample.png";
+        const QString img2 = bgDir + "/2-other.png";
+        QVERIFY(src.save(img1, "PNG"));
+        QVERIFY(src.save(img2, "PNG"));
+        QVERIFY(QFile::link(img1, paths.themeCurrentDir + "/background"));
+
+        Backend backend(&runner, paths, false, nullptr, &picker);
+        backend.refreshAll();
+        QCOMPARE(backend.currentWallpaperName(), QString("1-sample.png"));
+        QCOMPARE(backend.availableWallpapers().size(), 2);
+        QCOMPARE(backend.wallpaperScaling(), QString("fill"));
+
+        // Picking a new wallpaper via the portal file picker applies it.
+        picker.nextPath = img2;
+        runner.calls.clear();
+        backend.chooseWallpaperFile("Choose Wallpaper");
+        QCOMPARE(picker.lastTitle, QString("Choose Wallpaper"));
+        QCOMPARE(backend.currentWallpaperName(), QString("2-other.png"));
+        QVERIFY(runner.calls.contains("omarchy theme bg set " + QFileInfo(img2).canonicalFilePath()));
+
+        // Switching scaling to Fit composes a scaled PNG off the GUI thread and applies it.
+        runner.calls.clear();
+        backend.setWallpaperScaling("fit");
+        QTRY_VERIFY(runner.calls.contains("omarchy theme bg set " + paths.scaledWallpaperOutput));
+        QVERIFY(QFileInfo::exists(paths.scaledWallpaperOutput));
+        QCOMPARE(backend.wallpaperScaling(), QString("fit"));
+    }
+
+    void appsAndPluginsManagement() {
+        QTemporaryDir dir;
+        FakeSystemRunner runner;
+        const Backend::Paths paths = tempPaths(dir);
+        seedFakeSystem(runner, paths);
+
+        Backend backend(&runner, paths, false);
+        backend.refreshAll();
+
+        // Hidden desktop entry skipped; system app and user webapp discovered.
+        QCOMPARE(backend.installedApps().size(), 2);
+        QCOMPARE(backend.installedApps()[0].toMap().value("name").toString(), QString("Firefox"));
+        QCOMPARE(backend.installedApps()[1].toMap().value("name").toString(), QString("HEY"));
+        QCOMPARE(backend.installedApps()[1].toMap().value("kind").toString(), QString("webapp"));
+
+        // Plugins parsed with third-party sorted before built-in.
+        QCOMPARE(backend.shellPlugins().size(), 2);
+        QCOMPARE(backend.shellPlugins()[0].toMap().value("id").toString(), QString("user.demo"));
+        QCOMPARE(backend.shellPlugins()[0].toMap().value("firstParty").toBool(), false);
+        QCOMPARE(backend.shellPlugins()[1].toMap().value("id").toString(), QString("omarchy.clock"));
+
+        // Launch app, toggle plugin, install/update/remove/clone plugin.
+        backend.launchApp("firefox");
+        QVERIFY(runner.detachedCalls.contains("gtk-launch firefox"));
+
+        runner.calls.clear();
+        backend.setPluginEnabled("user.demo", false);
+        QVERIFY(runner.calls.contains("omarchy plugin disable user.demo"));
+
+        backend.installPluginFromGit("not-a-url");
+        QCOMPARE(backend.statusKey(), QString("invalidPluginUrl"));
+        QCOMPARE(backend.statusIsError(), true);
+
+        runner.calls.clear();
+        backend.installPluginFromGit("https://github.com/example/plugin");
+        QVERIFY(runner.calls.contains("omarchy plugin add https://github.com/example/plugin --enable --yes"));
+
+        backend.updatePlugin("user.demo");
+        QVERIFY(runner.calls.contains("omarchy plugin update user.demo --yes"));
+
+        backend.clonePlugin("omarchy.clock");
+        QVERIFY(runner.calls.contains("omarchy plugin clone omarchy.clock"));
+
+        backend.removePlugin("user.demo");
+        QVERIFY(runner.calls.contains("omarchy plugin remove user.demo --yes"));
+
+        backend.removeUserApp("hey", "webapp", "HEY");
+        QVERIFY(runner.calls.contains("omarchy webapp remove HEY"));
+    }
+
+    void usersProfileAvatarAndPassword() {
+        // Circular avatar masks corners transparent and keeps center opaque.
+        QImage src(60, 40, QImage::Format_RGB32);
+        src.fill(QColor("#3366cc"));
+        const QImage circ = AvatarImageProvider::renderCircularAvatar(src, 64);
+        QCOMPARE(circ.size(), QSize(64, 64));
+        QCOMPARE(circ.pixelColor(0, 0).alpha(), 0);
+        QCOMPARE(circ.pixelColor(32, 32), QColor("#3366cc"));
+
+        QTemporaryDir dir;
+        FakeSystemRunner runner;
+        FakeFilePicker picker;
+        const Backend::Paths paths = tempPaths(dir);
+        seedFakeSystem(runner, paths);
+
+        // Parse users with wheel admin role and UID filtering.
+        const QVariantList parsed = Backend::parseUsersFromPasswd(
+            "root:x:0:0:root:/root:/bin/bash\nalex:x:1000:1000:Alex Demo,,,:/home/alex:/usr/bin/bash\nguest:x:1001:1001:Guest:/home/guest:/usr/bin/bash\n",
+            "wheel:x:998:alex\n", "alex", 1);
+        QCOMPARE(parsed.size(), 2);
+        QCOMPARE(parsed[0].toMap().value("username").toString(), QString("alex"));
+        QCOMPARE(parsed[0].toMap().value("fullName").toString(), QString("Alex Demo"));
+        QCOMPARE(parsed[0].toMap().value("isAdmin").toBool(), true);
+        QCOMPARE(parsed[0].toMap().value("isCurrent").toBool(), true);
+        QCOMPARE(parsed[1].toMap().value("isAdmin").toBool(), false);
+
+        AvatarImageProvider avatarProvider;
+        Backend backend(&runner, paths, false, nullptr, &picker);
+        backend.setAvatarProvider(&avatarProvider);
+        backend.refreshAll();
+
+        // Update profile picture via portal picker -> saved atomically to userFaceFile.
+        const QString photoPath = dir.filePath("photo.png");
+        QVERIFY(src.save(photoPath, "PNG"));
+        picker.nextPath = photoPath;
+        backend.chooseUserAvatar("Choose Profile Picture");
+        QTRY_COMPARE(backend.hasUserAvatar(), true);
+        QVERIFY(QFileInfo::exists(paths.userFaceFile));
+        QCOMPARE(backend.statusKey(), QString("avatarUpdated"));
+
+        backend.removeUserAvatar();
+        QCOMPARE(backend.hasUserAvatar(), false);
+        QVERIFY(!QFileInfo::exists(paths.userFaceFile));
+
+        // Password change passes credentials strictly via stdin pipe, never argv.
+        runner.calls.clear();
+        runner.stdinCalls.clear();
+        backend.changeUserPassword("guest", "s3cret!");
+        QVERIFY(runner.calls.contains("pkexec chpasswd"));
+        QCOMPARE(runner.stdinCalls.size(), 1);
+        QCOMPARE(runner.stdinCalls.first().second, QByteArray("guest:s3cret!\n"));
+        QCOMPARE(backend.statusKey(), QString("passwordChanged"));
+
+        // Creating a user invokes pkexec useradd and sets initial password over stdin.
+        runner.calls.clear();
+        runner.stdinCalls.clear();
+        backend.createUserAccount("newuser", "New Person", true, "initpass");
+        QVERIFY(runner.calls.contains("pkexec useradd -m -c New Person -G wheel newuser"));
+        QVERIFY(runner.calls.contains("pkexec chpasswd"));
+        QCOMPARE(runner.stdinCalls.first().second, QByteArray("newuser:initpass\n"));
+
+        // Safety guard: never delete the currently signed-in user.
+        backend.deleteUserAccount(backend.userName(), true);
+        QCOMPARE(backend.statusKey(), QString("cannotDeleteCurrentUser"));
+        QCOMPARE(backend.statusIsError(), true);
+
+        // Security terminal launcher works cleanly.
+        backend.launchSecuritySetup("fingerprint");
+        QVERIFY(runner.detachedCalls.contains(
+            "omarchy-launch-floating-terminal-with-presentation omarchy-setup-security-fingerprint"));
     }
 
     void backendRefreshesAllDomainsFromRunnerAndFiles() {
@@ -757,6 +980,9 @@ private slots:
         backend.refreshAll();
 
         QQmlApplicationEngine engine;
+        auto *avatarProvider = new AvatarImageProvider();
+        backend.setAvatarProvider(avatarProvider);
+        engine.addImageProvider(QStringLiteral("avatar"), avatarProvider);
         QStringList warnings;
         connect(&engine, &QQmlEngine::warnings, this, [&](const QList<QQmlError> &errors) {
             for (const auto &error : errors)
@@ -795,6 +1021,19 @@ private slots:
         // Escape clears search and restores full navigation.
         QTest::keyClick(window, Qt::Key_Escape);
         QCOMPARE(search->property("text").toString(), QString());
+
+        // Search finds Plugins under Apps & Plugins and Password under Users & Accounts.
+        QTest::keyClick(window, '/');
+        for (const char ch : QByteArray("plugins"))
+            QTest::keyClick(window, ch);
+        QCOMPARE(pageTitle->property("text").toString(), QString("Apps & Plugins"));
+        QTest::keyClick(window, Qt::Key_Escape);
+
+        QTest::keyClick(window, '/');
+        for (const char ch : QByteArray("password"))
+            QTest::keyClick(window, ch);
+        QCOMPARE(pageTitle->property("text").toString(), QString("Users & Accounts"));
+        QTest::keyClick(window, Qt::Key_Escape);
 
         // Help overlay opens on ? and closes on Escape.
         auto *help = window->findChild<QObject *>("help");

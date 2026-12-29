@@ -11,8 +11,8 @@ Rectangle {
 
     implicitWidth: row.implicitWidth + 6
     implicitHeight: 34
-    radius: Math.min(6, theme.radius)
-    color: theme.light ? Qt.rgba(0, 0, 0, 0.06) : Qt.rgba(1, 1, 1, 0.07)
+    radius: Math.min(7, theme.radius)
+    color: theme.light ? Qt.rgba(0, 0, 0, 0.055) : Qt.rgba(1, 1, 1, 0.065)
     border.width: 1
     border.color: theme.light ? Qt.rgba(0, 0, 0, 0.08) : Qt.rgba(1, 1, 1, 0.08)
 
@@ -30,12 +30,14 @@ Rectangle {
 
                 Layout.fillHeight: true
                 implicitWidth: Math.max(52, lbl.implicitWidth + 20)
-                radius: Math.min(4, theme.radius)
+                radius: Math.min(5, theme.radius)
                 color: active
                        ? theme.accent
                        : (mouse.containsMouse
                           ? (theme.light ? Qt.rgba(0, 0, 0, 0.06) : Qt.rgba(1, 1, 1, 0.08))
                           : "transparent")
+
+                Behavior on color { ColorAnimation { duration: 110 } }
 
                 Label {
                     id: lbl

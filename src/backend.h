@@ -1,12 +1,18 @@
 #pragma once
 
+#include <QColor>
 #include <QFileSystemWatcher>
+#include <QImage>
 #include <QObject>
+#include <QSize>
 #include <QString>
 #include <QStringList>
 #include <QTimer>
+#include <QUrl>
 #include <QVariantList>
 
+#include "avatarprovider.h"
+#include "filepicker.h"
 #include "systemrunner.h"
 
 // Owns all system state and asynchronous actions for the Omarchy Settings app.
@@ -60,6 +66,12 @@ class Backend : public QObject {
     // Appearance
     Q_PROPERTY(QString currentTheme READ currentTheme NOTIFY appearanceChanged)
     Q_PROPERTY(QStringList availableThemes READ availableThemes NOTIFY appearanceChanged)
+    Q_PROPERTY(QString currentWallpaperPath READ currentWallpaperPath NOTIFY appearanceChanged)
+    Q_PROPERTY(QUrl currentWallpaperUrl READ currentWallpaperUrl NOTIFY appearanceChanged)
+    Q_PROPERTY(QString currentWallpaperName READ currentWallpaperName NOTIFY appearanceChanged)
+    Q_PROPERTY(bool currentWallpaperIsVideo READ currentWallpaperIsVideo NOTIFY appearanceChanged)
+    Q_PROPERTY(QString wallpaperScaling READ wallpaperScaling NOTIFY appearanceChanged)
+    Q_PROPERTY(QVariantList availableWallpapers READ availableWallpapers NOTIFY appearanceChanged)
     Q_PROPERTY(QString windowCorners READ windowCorners NOTIFY appearanceChanged)
     Q_PROPERTY(QString windowTransparency READ windowTransparency NOTIFY appearanceChanged)
     Q_PROPERTY(bool animationsEnabled READ animationsEnabled NOTIFY appearanceChanged)
@@ -105,12 +117,23 @@ class Backend : public QObject {
     Q_PROPERTY(QString timezone READ timezone NOTIFY languageChanged)
     Q_PROPERTY(bool ntpEnabled READ ntpEnabled NOTIFY languageChanged)
 
-    // Default Apps
+    // Default Apps, Installed Apps & Plugins
     Q_PROPERTY(QString defaultBrowser READ defaultBrowser NOTIFY defaultsChanged)
     Q_PROPERTY(QString defaultTerminal READ defaultTerminal NOTIFY defaultsChanged)
     Q_PROPERTY(QString defaultEditor READ defaultEditor NOTIFY defaultsChanged)
     Q_PROPERTY(QString defaultDictation READ defaultDictation NOTIFY defaultsChanged)
     Q_PROPERTY(QString defaultAgent READ defaultAgent NOTIFY defaultsChanged)
+    Q_PROPERTY(QVariantList installedApps READ installedApps NOTIFY appsChanged)
+    Q_PROPERTY(QVariantList shellPlugins READ shellPlugins NOTIFY pluginsChanged)
+
+    // Users & Accounts
+    Q_PROPERTY(QString userFullName READ userFullName NOTIFY usersChanged)
+    Q_PROPERTY(bool userIsAdmin READ userIsAdmin NOTIFY usersChanged)
+    Q_PROPERTY(QString userHomeDir READ userHomeDir NOTIFY usersChanged)
+    Q_PROPERTY(QString userShell READ userShell NOTIFY usersChanged)
+    Q_PROPERTY(bool hasUserAvatar READ hasUserAvatar NOTIFY usersChanged)
+    Q_PROPERTY(QUrl userAvatarUrl READ userAvatarUrl NOTIFY usersChanged)
+    Q_PROPERTY(QVariantList userAccounts READ userAccounts NOTIFY usersChanged)
 
     // About & System
     Q_PROPERTY(QString userName READ userName NOTIFY aboutChanged)
@@ -145,12 +168,23 @@ public:
         QString procUptime;
         QString procCpuinfo;
         QString themeCurrentDir;
+        QString userBackgroundsDir;
+        QString wallpaperStateJson;
+        QString scaledWallpaperOutput;
+        QString userAppsDir;
+        QString systemAppsDir;
+        QString etcPasswd;
+        QString etcGroup;
+        QString userFaceFile;
 
         static Paths defaults();
     };
 
     explicit Backend(QObject *parent = nullptr);
-    Backend(SystemRunner *runner, const Paths &paths, bool autoRefresh = true, QObject *parent = nullptr);
+    Backend(SystemRunner *runner, const Paths &paths, bool autoRefresh = true, QObject *parent = nullptr,
+            FilePicker *filePicker = nullptr);
+
+    void setAvatarProvider(AvatarImageProvider *provider);
 
     // Getters
     bool busy() const { return m_pendingOps > 0; }
@@ -192,6 +226,12 @@ public:
 
     QString currentTheme() const { return m_currentTheme; }
     QStringList availableThemes() const { return m_availableThemes; }
+    QString currentWallpaperPath() const { return m_currentWallpaperPath; }
+    QUrl currentWallpaperUrl() const { return m_currentWallpaperUrl; }
+    QString currentWallpaperName() const { return m_currentWallpaperName; }
+    bool currentWallpaperIsVideo() const { return m_currentWallpaperIsVideo; }
+    QString wallpaperScaling() const { return m_wallpaperScaling; }
+    QVariantList availableWallpapers() const { return m_availableWallpapers; }
     QString windowCorners() const { return m_windowCorners; }
     QString windowTransparency() const { return m_windowTransparency; }
     bool animationsEnabled() const { return m_animationsEnabled; }
@@ -237,6 +277,16 @@ public:
     QString defaultEditor() const { return m_defaultEditor; }
     QString defaultDictation() const { return m_defaultDictation; }
     QString defaultAgent() const { return m_defaultAgent; }
+    QVariantList installedApps() const { return m_installedApps; }
+    QVariantList shellPlugins() const { return m_shellPlugins; }
+
+    QString userFullName() const { return m_userFullName; }
+    bool userIsAdmin() const { return m_userIsAdmin; }
+    QString userHomeDir() const { return m_userHomeDir; }
+    QString userShell() const { return m_userShell; }
+    bool hasUserAvatar() const { return m_hasUserAvatar; }
+    QUrl userAvatarUrl() const { return m_userAvatarUrl; }
+    QVariantList userAccounts() const { return m_userAccounts; }
 
     QString userName() const { return m_userName; }
     QString hostName() const { return m_hostName; }
@@ -302,6 +352,9 @@ public:
     // Appearance
     Q_INVOKABLE void setTheme(const QString &name);
     Q_INVOKABLE void nextWallpaper();
+    Q_INVOKABLE void setWallpaper(const QString &path);
+    Q_INVOKABLE void setWallpaperScaling(const QString &mode);
+    Q_INVOKABLE void chooseWallpaperFile(const QString &title);
     Q_INVOKABLE void setWindowCorners(const QString &mode);
     Q_INVOKABLE void setWindowTransparency(const QString &mode);
     Q_INVOKABLE void setAnimationsEnabled(bool enabled);
@@ -337,12 +390,32 @@ public:
     Q_INVOKABLE void setLanguage(const QString &code);
     Q_INVOKABLE void setRegionFormat(const QString &code);
 
-    // Default Apps
+    // Default Apps, Installed Apps & Plugins
     Q_INVOKABLE void setDefaultBrowser(const QString &browser);
     Q_INVOKABLE void setDefaultTerminal(const QString &terminal);
     Q_INVOKABLE void setDefaultEditor(const QString &editor);
     Q_INVOKABLE void setDefaultDictation(const QString &dictation);
     Q_INVOKABLE void setDefaultAgent(const QString &agent);
+    Q_INVOKABLE void launchApp(const QString &desktopId);
+    Q_INVOKABLE void removeUserApp(const QString &desktopId, const QString &kind, const QString &name);
+    Q_INVOKABLE void setPluginEnabled(const QString &pluginId, bool enabled);
+    Q_INVOKABLE void installPluginFromGit(const QString &gitUrl);
+    Q_INVOKABLE void updatePlugin(const QString &pluginId = {});
+    Q_INVOKABLE void removePlugin(const QString &pluginId);
+    Q_INVOKABLE void clonePlugin(const QString &pluginId);
+    Q_INVOKABLE void reloadPlugins();
+
+    // Users & Accounts
+    Q_INVOKABLE void chooseUserAvatar(const QString &title);
+    Q_INVOKABLE void setUserAvatar(const QString &imagePath);
+    Q_INVOKABLE void removeUserAvatar();
+    Q_INVOKABLE void updateUserFullName(const QString &username, const QString &fullName);
+    Q_INVOKABLE void changeUserPassword(const QString &username, const QString &newPassword);
+    Q_INVOKABLE void createUserAccount(const QString &username, const QString &fullName, bool isAdmin,
+                                       const QString &password);
+    Q_INVOKABLE void setUserAdmin(const QString &username, bool isAdmin);
+    Q_INVOKABLE void deleteUserAccount(const QString &username, bool deleteHome);
+    Q_INVOKABLE void launchSecuritySetup(const QString &kind);
 
     // System Power & Update Actions
     Q_INVOKABLE void systemAction(const QString &action);
@@ -357,6 +430,13 @@ public:
     static bool parseWpctlVolume(const QString &output, int *percent, bool *muted);
     static QVariantList parseMonitors(const QString &jsonOutput);
     static QString inferDisplayMode(const QVariantList &monitors);
+    static QImage composeScaledWallpaper(const QImage &src, const QSize &targetSize, const QString &mode,
+                                         const QColor &bgColor);
+    static QImage composeSquareAvatar(const QImage &src, int size = 512);
+    static QVariantMap parseDesktopFile(const QString &filePath, const QString &source);
+    static QVariantList parsePluginsJson(const QString &jsonOutput);
+    static QVariantList parseUsersFromPasswd(const QString &passwdContent, const QString &groupContent,
+                                             const QString &currentUser, int avatarRev);
 
 signals:
     void busyChanged();
@@ -372,6 +452,9 @@ signals:
     void inputChanged();
     void languageChanged();
     void defaultsChanged();
+    void appsChanged();
+    void pluginsChanged();
+    void usersChanged();
     void aboutChanged();
 
 private:
@@ -400,14 +483,24 @@ private:
     void refreshInput();
     void refreshLanguage();
     void refreshDefaults();
+    void refreshApps();
+    void refreshPlugins();
+    void refreshUsers();
     void refreshAbout();
+    void runPrivilegedWithInput(const QString &polkitCmd, const QString &reason, const QStringList &pkexecArgs,
+                                const QByteArray &stdinData, const QString &successKey, const QString &refreshTarget);
     void readLocalToggles();
     void readBatteryInfo();
     void readIdleTimers();
     void readProcStats();
+    void readWallpaperInfo();
+    void applyWallpaperWithScaling(const QString &sourcePath, const QString &scalingMode);
+    void saveWallpaperState(const QString &sourcePath, const QString &scalingMode);
     void rebuildBluetoothDevices();
 
     SystemRunner *m_runner = nullptr;
+    FilePicker *m_filePicker = nullptr;
+    AvatarImageProvider *m_avatarProvider = nullptr;
     Paths m_paths;
     QFileSystemWatcher m_watcher;
     QTimer m_watchDebounce;
@@ -461,6 +554,13 @@ private:
     // Appearance
     QString m_currentTheme;
     QStringList m_availableThemes;
+    QString m_currentWallpaperPath;
+    QUrl m_currentWallpaperUrl;
+    QString m_currentWallpaperName;
+    bool m_currentWallpaperIsVideo = false;
+    QString m_wallpaperScaling = "fill";
+    QVariantList m_availableWallpapers;
+    int m_wallpaperRevision = 0;
     QString m_windowCorners = "rounded";
     QString m_windowTransparency = "opaque";
     bool m_animationsEnabled = true;
@@ -506,12 +606,24 @@ private:
     QString m_timezone;
     bool m_ntpEnabled = true;
 
-    // Default Apps
+    // Default Apps, Installed Apps & Plugins
     QString m_defaultBrowser;
     QString m_defaultTerminal;
     QString m_defaultEditor;
     QString m_defaultDictation;
     QString m_defaultAgent;
+    QVariantList m_installedApps;
+    QVariantList m_shellPlugins;
+
+    // Users & Accounts
+    QString m_userFullName;
+    bool m_userIsAdmin = false;
+    QString m_userHomeDir;
+    QString m_userShell;
+    bool m_hasUserAvatar = false;
+    QUrl m_userAvatarUrl;
+    int m_avatarRevision = 0;
+    QVariantList m_userAccounts;
 
     // About & System
     QString m_userName;

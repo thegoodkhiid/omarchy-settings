@@ -2,17 +2,25 @@
 
 #include <QDateTime>
 #include <QDir>
+#include <QEventLoopLocker>
 #include <QFile>
 #include <QFileInfo>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QPainter>
+#include <QPointer>
 #include <QRegularExpression>
 #include <QSaveFile>
 #include <QStorageInfo>
 #include <QSysInfo>
+#include <QThread>
 #include <algorithm>
 #include <cmath>
+#include <memory>
+
+#include "portalfilepicker.h"
+#include "theme.h"
 
 namespace {
 
@@ -55,6 +63,17 @@ bool isInternalConnector(const QString &name) {
     return name.startsWith("eDP-") || name.startsWith("LVDS-") || name.startsWith("DSI-");
 }
 
+bool isVideoFile(const QString &path) {
+    const QString ext = QFileInfo(path).suffix().toLower();
+    return ext == "mp4" || ext == "m4v" || ext == "mov" || ext == "webm" || ext == "mkv" || ext == "avi";
+}
+
+bool isWallpaperFile(const QString &path) {
+    const QString ext = QFileInfo(path).suffix().toLower();
+    return ext == "jpg" || ext == "jpeg" || ext == "png" || ext == "gif" || ext == "bmp" || ext == "webp"
+           || isVideoFile(path);
+}
+
 } // namespace
 
 Backend::Paths Backend::Paths::defaults() {
@@ -67,16 +86,25 @@ Backend::Paths Backend::Paths::defaults() {
         "/proc/uptime",
         "/proc/cpuinfo",
         home + "/.local/state/omarchy/current",
+        home + "/.config/omarchy/backgrounds",
+        home + "/.local/state/omarchy/settings-wallpaper.json",
+        home + "/.local/state/omarchy/settings-wallpaper-scaled.png",
+        home + "/.local/share/applications",
+        "/usr/share/applications",
+        "/etc/passwd",
+        "/etc/group",
+        home + "/.face",
     };
 }
 
 Backend::Backend(QObject *parent)
-    : Backend(new ProcessSystemRunner(nullptr), Paths::defaults(), true, parent) {
+    : Backend(new ProcessSystemRunner(nullptr), Paths::defaults(), true, parent, new PortalFilePicker(nullptr)) {
     m_runner->setParent(this);
+    m_filePicker->setParent(this);
 }
 
-Backend::Backend(SystemRunner *runner, const Paths &paths, bool autoRefresh, QObject *parent)
-    : QObject(parent), m_runner(runner), m_paths(paths) {
+Backend::Backend(SystemRunner *runner, const Paths &paths, bool autoRefresh, QObject *parent, FilePicker *filePicker)
+    : QObject(parent), m_runner(runner), m_filePicker(filePicker), m_paths(paths) {
     m_userName = qEnvironmentVariable("USER");
     if (m_userName.isEmpty())
         m_userName = QDir::home().dirName();
@@ -91,6 +119,18 @@ Backend::Backend(SystemRunner *runner, const Paths &paths, bool autoRefresh, QOb
 
     if (autoRefresh)
         QTimer::singleShot(0, this, &Backend::refreshAll);
+}
+
+void Backend::setAvatarProvider(AvatarImageProvider *provider) {
+    m_avatarProvider = provider;
+    if (!m_avatarProvider)
+        return;
+    for (const QVariant &entry : m_userAccounts) {
+        const QVariantMap u = entry.toMap();
+        m_avatarProvider->setAvatarPath(u.value("username").toString(), u.value("avatarPath").toString());
+    }
+    if (m_hasUserAvatar && !m_userName.isEmpty())
+        m_avatarProvider->setAvatarPath(m_userName, m_paths.userFaceFile);
 }
 
 void Backend::initWatchers() {
@@ -257,6 +297,9 @@ void Backend::refreshAll() {
     refreshInput();
     refreshLanguage();
     refreshDefaults();
+    refreshApps();
+    refreshPlugins();
+    refreshUsers();
     refreshAbout();
 }
 
@@ -281,8 +324,12 @@ void Backend::refreshSection(const QString &sectionId) {
         refreshInput();
     else if (sectionId == "language")
         refreshLanguage();
-    else if (sectionId == "defaults")
+    else if (sectionId == "defaults" || sectionId == "apps") {
         refreshDefaults();
+        refreshApps();
+        refreshPlugins();
+    } else if (sectionId == "users")
+        refreshUsers();
     else if (sectionId == "about")
         refreshAbout();
     else
@@ -499,6 +546,212 @@ QString Backend::inferDisplayMode(const QVariantList &monitors) {
     if (!primaryActive && anySecondaryActive)
         return QStringLiteral("secondary");
     return QStringLiteral("extend");
+}
+
+QImage Backend::composeScaledWallpaper(const QImage &src, const QSize &targetSize, const QString &mode,
+                                       const QColor &bgColor) {
+    if (src.isNull() || !targetSize.isValid())
+        return {};
+
+    QImage canvas(targetSize, QImage::Format_RGB32);
+    canvas.fill(bgColor.isValid() ? bgColor : QColor("#0e0e10"));
+    QPainter painter(&canvas);
+    painter.setRenderHint(QPainter::SmoothPixmapTransform, true);
+
+    if (mode == "stretch") {
+        painter.drawImage(QRect(QPoint(0, 0), targetSize), src);
+    } else if (mode == "fit") {
+        const QImage scaled = src.scaled(targetSize, Qt::KeepAspectRatio, Qt::SmoothTransformation);
+        const QPoint offset((targetSize.width() - scaled.width()) / 2, (targetSize.height() - scaled.height()) / 2);
+        painter.drawImage(offset, scaled);
+    } else if (mode == "center") {
+        const QPoint offset((targetSize.width() - src.width()) / 2, (targetSize.height() - src.height()) / 2);
+        painter.drawImage(offset, src);
+    } else if (mode == "tile") {
+        for (int y = 0; y < targetSize.height(); y += src.height())
+            for (int x = 0; x < targetSize.width(); x += src.width())
+                painter.drawImage(x, y, src);
+    } else {
+        // fill / cover
+        const QImage scaled = src.scaled(targetSize, Qt::KeepAspectRatioByExpanding, Qt::SmoothTransformation);
+        const QPoint offset((targetSize.width() - scaled.width()) / 2, (targetSize.height() - scaled.height()) / 2);
+        painter.drawImage(offset, scaled);
+    }
+
+    painter.end();
+    return canvas;
+}
+
+QImage Backend::composeSquareAvatar(const QImage &src, int size) {
+    if (src.isNull() || size <= 0)
+        return {};
+    const int side = std::min(src.width(), src.height());
+    const QRect crop((src.width() - side) / 2, (src.height() - side) / 2, side, side);
+    return src.copy(crop).scaled(size, size, Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
+}
+
+QVariantMap Backend::parseDesktopFile(const QString &filePath, const QString &source) {
+    QFile file(filePath);
+    if (!file.open(QIODevice::ReadOnly))
+        return {};
+
+    bool inDesktopEntry = false;
+    QString type;
+    QString name;
+    QString comment;
+    QString exec;
+    bool noDisplay = false;
+    bool hidden = false;
+    bool terminal = false;
+
+    const QString content = QString::fromUtf8(file.readAll());
+    for (const QString &rawLine : content.split('\n')) {
+        const QString line = rawLine.trimmed();
+        if (line.isEmpty() || line.startsWith('#'))
+            continue;
+        if (line.startsWith('[')) {
+            inDesktopEntry = (line == "[Desktop Entry]");
+            continue;
+        }
+        if (!inDesktopEntry)
+            continue;
+        const int eq = line.indexOf('=');
+        if (eq <= 0)
+            continue;
+        const QString key = line.left(eq).trimmed();
+        const QString val = line.mid(eq + 1).trimmed();
+        if (key == "Type")
+            type = val;
+        else if (key == "Name")
+            name = val;
+        else if (key == "Comment")
+            comment = val;
+        else if (key == "Exec")
+            exec = val;
+        else if (key == "NoDisplay")
+            noDisplay = (val.compare("true", Qt::CaseInsensitive) == 0);
+        else if (key == "Hidden")
+            hidden = (val.compare("true", Qt::CaseInsensitive) == 0);
+        else if (key == "Terminal")
+            terminal = (val.compare("true", Qt::CaseInsensitive) == 0);
+    }
+
+    if (type != "Application" || noDisplay || hidden || name.isEmpty())
+        return {};
+
+    QString kind = "app";
+    if (exec.contains("omarchy-launch-webapp") || exec.contains("--app=http"))
+        kind = "webapp";
+    else if (exec.contains("omarchy-launch-tui") || terminal)
+        kind = "tui";
+
+    QVariantMap entry;
+    entry["id"] = QFileInfo(filePath).completeBaseName();
+    entry["name"] = name;
+    entry["comment"] = comment;
+    entry["exec"] = exec;
+    entry["source"] = source;
+    entry["kind"] = kind;
+    entry["filePath"] = filePath;
+    return entry;
+}
+
+QVariantList Backend::parsePluginsJson(const QString &jsonOutput) {
+    QVariantList list;
+    const QJsonDocument doc = QJsonDocument::fromJson(jsonOutput.toUtf8());
+    if (!doc.isArray())
+        return list;
+
+    for (const QJsonValue &val : doc.array()) {
+        const QJsonObject obj = val.toObject();
+        const QString id = obj.value("id").toString();
+        if (id.isEmpty())
+            continue;
+        QStringList kinds;
+        for (const QJsonValue &k : obj.value("kinds").toArray()) {
+            const QString s = k.toString();
+            if (!s.isEmpty())
+                kinds << s;
+        }
+        QVariantMap item;
+        item["id"] = id;
+        item["name"] = obj.value("name").toString().isEmpty() ? id : obj.value("name").toString();
+        item["kinds"] = kinds;
+        item["kindsText"] = kinds.join(" • ");
+        item["enabled"] = obj.value("enabled").toBool();
+        item["active"] = obj.value("active").toBool();
+        item["canDisable"] = obj.value("canDisable").toBool(true);
+        item["firstParty"] = obj.value("firstParty").toBool(false);
+        item["clonedFrom"] = obj.value("clonedFrom").toString();
+        list << item;
+    }
+
+    std::sort(list.begin(), list.end(), [](const QVariant &a, const QVariant &b) {
+        const QVariantMap ma = a.toMap();
+        const QVariantMap mb = b.toMap();
+        if (ma["firstParty"].toBool() != mb["firstParty"].toBool())
+            return !ma["firstParty"].toBool();
+        return ma["name"].toString().compare(mb["name"].toString(), Qt::CaseInsensitive) < 0;
+    });
+    return list;
+}
+
+QVariantList Backend::parseUsersFromPasswd(const QString &passwdContent, const QString &groupContent,
+                                           const QString &currentUser, int avatarRev) {
+    QSet<QString> adminUsers;
+    for (const QString &line : groupContent.split('\n')) {
+        const QStringList cols = line.split(':');
+        if (cols.size() >= 4 && (cols[0] == "wheel" || cols[0] == "sudo")) {
+            for (const QString &member : cols[3].split(',', Qt::SkipEmptyParts))
+                adminUsers.insert(member.trimmed());
+        }
+    }
+
+    QVariantList users;
+    for (const QString &raw : passwdContent.split('\n')) {
+        const QString line = raw.trimmed();
+        if (line.isEmpty() || line.startsWith('#'))
+            continue;
+        const QStringList cols = line.split(':');
+        if (cols.size() < 7)
+            continue;
+        bool uidOk = false;
+        const int uid = cols[2].toInt(&uidOk);
+        if (!uidOk || uid < 1000 || uid >= 65534)
+            continue;
+        const QString username = cols[0];
+        if (username == "nobody")
+            continue;
+        const QString fullName = cols[4].section(',', 0, 0).trimmed();
+        const QString homeDir = cols[5];
+        const QString shell = cols[6];
+        const QString facePath = homeDir + "/.face";
+        const bool hasFace = QFileInfo::exists(facePath) && QFileInfo(facePath).isReadable();
+
+        QVariantMap u;
+        u["username"] = username;
+        u["fullName"] = fullName.isEmpty() ? username : fullName;
+        u["uid"] = uid;
+        u["homeDir"] = homeDir;
+        u["shell"] = shell;
+        u["isAdmin"] = adminUsers.contains(username);
+        u["isCurrent"] = (username == currentUser);
+        u["hasAvatar"] = hasFace;
+        u["avatarPath"] = hasFace ? facePath : QString();
+        u["avatarUrl"] = hasFace
+                             ? QUrl(QStringLiteral("image://avatar/%1?v=%2").arg(username).arg(avatarRev))
+                             : QUrl();
+        users << u;
+    }
+
+    std::sort(users.begin(), users.end(), [](const QVariant &a, const QVariant &b) {
+        const QVariantMap ma = a.toMap();
+        const QVariantMap mb = b.toMap();
+        if (ma["isCurrent"].toBool() != mb["isCurrent"].toBool())
+            return ma["isCurrent"].toBool();
+        return ma["username"].toString().compare(mb["username"].toString(), Qt::CaseInsensitive) < 0;
+    });
+    return users;
 }
 
 // --- Local files ---
@@ -853,7 +1106,101 @@ void Backend::refreshDisplay() {
     });
 }
 
+void Backend::readWallpaperInfo() {
+    QString linkedPath;
+    const QString bgLink = m_paths.themeCurrentDir + "/background";
+    if (QFileInfo::exists(bgLink)) {
+        const QString canonical = QFileInfo(bgLink).canonicalFilePath();
+        linkedPath = canonical.isEmpty() ? bgLink : canonical;
+    }
+
+    QString savedSource;
+    QString savedScaling = "fill";
+    if (!m_paths.wallpaperStateJson.isEmpty()) {
+        if (QFile f(m_paths.wallpaperStateJson); f.open(QIODevice::ReadOnly)) {
+            const QJsonObject obj = QJsonDocument::fromJson(f.readAll()).object();
+            savedSource = obj.value("source").toString();
+            const QString s = obj.value("scaling").toString();
+            if (s == "fill" || s == "fit" || s == "stretch" || s == "center" || s == "tile")
+                savedScaling = s;
+        }
+    }
+
+    const QString scaledCanonical = QFileInfo(m_paths.scaledWallpaperOutput).canonicalFilePath();
+    const bool usingScaled = !linkedPath.isEmpty()
+                             && (linkedPath == m_paths.scaledWallpaperOutput
+                                 || (!scaledCanonical.isEmpty() && linkedPath == scaledCanonical));
+
+    QString resolvedSource = linkedPath;
+    QString resolvedScaling = "fill";
+    if (usingScaled && !savedSource.isEmpty() && QFileInfo::exists(savedSource)) {
+        resolvedSource = savedSource;
+        resolvedScaling = savedScaling;
+    }
+
+    // Collect available wallpapers for the active theme (user overrides + theme stock).
+    QStringList searchDirs;
+    const QString themeSlug = readTrimmedFile(m_paths.themeCurrentDir + "/theme.name");
+    if (!m_paths.userBackgroundsDir.isEmpty() && !themeSlug.isEmpty())
+        searchDirs << (m_paths.userBackgroundsDir + "/" + themeSlug);
+    if (!m_paths.themeCurrentDir.isEmpty())
+        searchDirs << (m_paths.themeCurrentDir + "/theme/backgrounds");
+
+    QVariantList wallpapers;
+    QSet<QString> seen;
+    for (const QString &dirPath : searchDirs) {
+        const QDir dir(dirPath);
+        if (!dir.exists())
+            continue;
+        const QFileInfoList entries = dir.entryInfoList(QDir::Files | QDir::Readable, QDir::Name);
+        for (const QFileInfo &fi : entries) {
+            const QString path = fi.canonicalFilePath().isEmpty() ? fi.absoluteFilePath() : fi.canonicalFilePath();
+            if (!isWallpaperFile(path) || seen.contains(path))
+                continue;
+            seen.insert(path);
+            QVariantMap item;
+            item["path"] = path;
+            item["name"] = fi.fileName();
+            item["url"] = QUrl::fromLocalFile(path);
+            item["isVideo"] = isVideoFile(path);
+            wallpapers << item;
+        }
+    }
+
+    ++m_wallpaperRevision;
+    m_currentWallpaperPath = resolvedSource;
+    m_currentWallpaperName = resolvedSource.isEmpty() ? QString() : QFileInfo(resolvedSource).fileName();
+    m_currentWallpaperIsVideo = isVideoFile(resolvedSource);
+    if (!resolvedSource.isEmpty() && !m_currentWallpaperIsVideo) {
+        QUrl url = QUrl::fromLocalFile(resolvedSource);
+        url.setQuery("v=" + QString::number(m_wallpaperRevision));
+        m_currentWallpaperUrl = url;
+    } else {
+        m_currentWallpaperUrl = QUrl();
+    }
+    m_wallpaperScaling = resolvedScaling;
+    m_availableWallpapers = wallpapers;
+    emit appearanceChanged();
+}
+
+void Backend::saveWallpaperState(const QString &sourcePath, const QString &scalingMode) {
+    if (m_paths.wallpaperStateJson.isEmpty())
+        return;
+    QDir().mkpath(QFileInfo(m_paths.wallpaperStateJson).absolutePath());
+    QSaveFile out(m_paths.wallpaperStateJson);
+    out.setDirectWriteFallback(false);
+    if (!out.open(QIODevice::WriteOnly))
+        return;
+    QJsonObject obj;
+    obj["source"] = sourcePath;
+    obj["scaling"] = scalingMode;
+    out.write(QJsonDocument(obj).toJson(QJsonDocument::Compact));
+    out.commit();
+}
+
 void Backend::refreshAppearance() {
+    readWallpaperInfo();
+
     runQuery("omarchy", {"theme", "current"}, [this](const SystemRunner::Result &res) {
         if (res.ok()) {
             m_currentTheme = firstNonEmptyLine(res.stdoutText);
@@ -1112,6 +1459,90 @@ void Backend::refreshDefaults() {
             emit defaultsChanged();
         }
     });
+}
+
+void Backend::refreshApps() {
+    QHash<QString, QVariantMap> byId;
+    const QList<QPair<QString, QString>> dirs = {
+        {m_paths.systemAppsDir, QStringLiteral("system")},
+        {m_paths.userAppsDir, QStringLiteral("user")},
+    };
+    for (const auto &pair : dirs) {
+        const QDir dir(pair.first);
+        if (!dir.exists())
+            continue;
+        for (const QFileInfo &fi : dir.entryInfoList({"*.desktop"}, QDir::Files | QDir::Readable)) {
+            const QVariantMap entry = parseDesktopFile(fi.absoluteFilePath(), pair.second);
+            if (!entry.isEmpty())
+                byId.insert(entry.value("id").toString(), entry);
+        }
+    }
+
+    QVariantList list;
+    list.reserve(byId.size());
+    for (auto it = byId.constBegin(); it != byId.constEnd(); ++it)
+        list << it.value();
+
+    std::sort(list.begin(), list.end(), [](const QVariant &a, const QVariant &b) {
+        return a.toMap().value("name").toString().compare(b.toMap().value("name").toString(), Qt::CaseInsensitive) < 0;
+    });
+
+    m_installedApps = list;
+    emit appsChanged();
+}
+
+void Backend::refreshPlugins() {
+    runQuery("omarchy", {"plugin", "list", "--json"}, [this](const SystemRunner::Result &res) {
+        if (res.ok()) {
+            m_shellPlugins = parsePluginsJson(res.stdoutText);
+            emit pluginsChanged();
+        }
+    });
+}
+
+void Backend::refreshUsers() {
+    QString passwdContent;
+    if (QFile f(m_paths.etcPasswd); f.open(QIODevice::ReadOnly))
+        passwdContent = QString::fromUtf8(f.readAll());
+    QString groupContent;
+    if (QFile f(m_paths.etcGroup); f.open(QIODevice::ReadOnly))
+        groupContent = QString::fromUtf8(f.readAll());
+
+    QVariantList users = parseUsersFromPasswd(passwdContent, groupContent, m_userName, m_avatarRevision);
+
+    // Ensure the configured userFaceFile override (used in tests and current user)
+    // is reflected cleanly on the current user entry.
+    const bool faceExists = !m_paths.userFaceFile.isEmpty() && QFileInfo::exists(m_paths.userFaceFile);
+    m_hasUserAvatar = faceExists;
+    m_userAvatarUrl = faceExists
+                          ? QUrl(QStringLiteral("image://avatar/%1?v=%2").arg(m_userName).arg(m_avatarRevision))
+                          : QUrl();
+    m_userFullName = m_userName;
+    m_userHomeDir = QDir::homePath();
+    m_userShell = QStringLiteral("/usr/bin/bash");
+    m_userIsAdmin = false;
+
+    for (int i = 0; i < users.size(); ++i) {
+        QVariantMap u = users[i].toMap();
+        const QString uname = u.value("username").toString();
+        if (u.value("isCurrent").toBool()) {
+            m_userFullName = u.value("fullName").toString();
+            m_userHomeDir = u.value("homeDir").toString();
+            m_userShell = u.value("shell").toString();
+            m_userIsAdmin = u.value("isAdmin").toBool();
+            u["hasAvatar"] = faceExists;
+            u["avatarPath"] = faceExists ? m_paths.userFaceFile : QString();
+            u["avatarUrl"] = m_userAvatarUrl;
+            users[i] = u;
+        }
+        if (m_avatarProvider)
+            m_avatarProvider->setAvatarPath(uname, u.value("avatarPath").toString());
+    }
+    if (m_avatarProvider && !m_userName.isEmpty())
+        m_avatarProvider->setAvatarPath(m_userName, faceExists ? m_paths.userFaceFile : QString());
+
+    m_userAccounts = users;
+    emit usersChanged();
 }
 
 void Backend::refreshAbout() {
@@ -1396,7 +1827,123 @@ void Backend::setTheme(const QString &name) {
 }
 
 void Backend::nextWallpaper() {
-    runAction("omarchy", {"theme", "bg", "next"}, "wallpaperChanged", "");
+    runAction("omarchy", {"theme", "bg", "next"}, "wallpaperChanged", "appearance");
+}
+
+void Backend::setWallpaper(const QString &path) {
+    if (path.isEmpty())
+        return;
+    applyWallpaperWithScaling(path, m_wallpaperScaling);
+}
+
+void Backend::setWallpaperScaling(const QString &mode) {
+    if (mode != "fill" && mode != "fit" && mode != "stretch" && mode != "center" && mode != "tile")
+        return;
+    m_wallpaperScaling = mode;
+    emit appearanceChanged();
+    if (m_currentWallpaperPath.isEmpty()) {
+        saveWallpaperState({}, mode);
+        return;
+    }
+    applyWallpaperWithScaling(m_currentWallpaperPath, mode);
+}
+
+void Backend::chooseWallpaperFile(const QString &title) {
+    if (!m_filePicker) {
+        setStatus("missingTool", "xdg-desktop-portal", true);
+        return;
+    }
+    m_filePicker->openImage(title, [this](const QString &path, const QString &error) {
+        if (!error.isEmpty()) {
+            setStatus("actionFailed", error, true);
+            return;
+        }
+        if (!path.isEmpty())
+            setWallpaper(path);
+    });
+}
+
+void Backend::applyWallpaperWithScaling(const QString &sourcePath, const QString &scalingMode) {
+    const QString canonical = QFileInfo(sourcePath).canonicalFilePath();
+    const QString resolved = canonical.isEmpty() ? sourcePath : canonical;
+    saveWallpaperState(resolved, scalingMode);
+
+    ++m_wallpaperRevision;
+    m_currentWallpaperPath = resolved;
+    m_currentWallpaperName = QFileInfo(resolved).fileName();
+    m_currentWallpaperIsVideo = isVideoFile(resolved);
+    m_wallpaperScaling = scalingMode;
+    if (!m_currentWallpaperIsVideo) {
+        QUrl url = QUrl::fromLocalFile(resolved);
+        url.setQuery("v=" + QString::number(m_wallpaperRevision));
+        m_currentWallpaperUrl = url;
+    } else {
+        m_currentWallpaperUrl = QUrl();
+    }
+    emit appearanceChanged();
+
+    // Fill mode (and video backgrounds) hand the original file straight to Omarchy.
+    if (scalingMode == "fill" || m_currentWallpaperIsVideo || m_paths.scaledWallpaperOutput.isEmpty()) {
+        runAction("omarchy", {"theme", "bg", "set", resolved}, "wallpaperChanged", "");
+        return;
+    }
+
+    // For Fit / Stretch / Center / Tile, compose onto the primary display size
+    // off the GUI thread so Omarchy's cover renderer displays the exact scaling
+    // without touching the user's original image.
+    QSize targetSize(1920, 1080);
+    if (!m_monitors.isEmpty()) {
+        const QVariantMap primary = m_monitors[0].toMap();
+        const int w = primary.value("width").toInt();
+        const int h = primary.value("height").toInt();
+        if (w >= 640 && h >= 480)
+            targetSize = QSize(w, h);
+    }
+
+    const Theme::Palette pal = Theme::readThemeColors(m_paths.themeCurrentDir + "/theme/colors.toml");
+    const QColor bgColor = pal.colors.value("background", QColor("#0e0e10"));
+    const QString outputPath = m_paths.scaledWallpaperOutput;
+
+    const bool wasBusy = m_pendingOps > 0;
+    ++m_pendingOps;
+    if (!wasBusy)
+        emit busyChanged();
+
+    QPointer<Backend> guard(this);
+    auto locker = std::make_shared<QEventLoopLocker>();
+    QThread *worker = QThread::create([guard, locker, resolved, targetSize, scalingMode, bgColor, outputPath]() {
+        QString error;
+        const QImage src(resolved);
+        if (src.isNull()) {
+            error = QStringLiteral("Could not read image");
+        } else {
+            const QImage rendered = composeScaledWallpaper(src, targetSize, scalingMode, bgColor);
+            QDir().mkpath(QFileInfo(outputPath).absolutePath());
+            QSaveFile out(outputPath);
+            out.setDirectWriteFallback(false);
+            if (!out.open(QIODevice::WriteOnly) || !rendered.save(&out, "PNG") || !out.commit())
+                error = out.errorString();
+        }
+        if (guard) {
+            QMetaObject::invokeMethod(
+                guard,
+                [guard, error, outputPath]() {
+                    if (!guard)
+                        return;
+                    guard->m_pendingOps = std::max(0, guard->m_pendingOps - 1);
+                    if (guard->m_pendingOps == 0)
+                        emit guard->busyChanged();
+                    if (!error.isEmpty()) {
+                        guard->setStatus("actionFailed", error, true);
+                        return;
+                    }
+                    guard->runAction("omarchy", {"theme", "bg", "set", outputPath}, "wallpaperChanged", "");
+                },
+                Qt::QueuedConnection);
+        }
+    });
+    connect(worker, &QThread::finished, worker, &QObject::deleteLater);
+    worker->start();
 }
 
 void Backend::setWindowCorners(const QString &mode) {
@@ -1615,6 +2162,370 @@ void Backend::setDefaultAgent(const QString &agent) {
     m_defaultAgent = agent;
     emit defaultsChanged();
     runAction("omarchy", {"default", "agent", agent}, "saved", "defaults");
+}
+
+void Backend::launchApp(const QString &desktopId) {
+    if (!m_runner || desktopId.trimmed().isEmpty())
+        return;
+    bool launched = false;
+    if (m_runner->hasExecutable("gtk-launch"))
+        launched = m_runner->launchDetached("gtk-launch", {desktopId});
+    else if (m_runner->hasExecutable("gio"))
+        launched = m_runner->launchDetached("gio", {"launch", m_paths.systemAppsDir + "/" + desktopId + ".desktop"});
+
+    if (launched)
+        setStatus("appLaunched", {}, false);
+    else
+        setStatus("missingTool", "gtk-launch", true);
+}
+
+void Backend::removeUserApp(const QString &desktopId, const QString &kind, const QString &name) {
+    if (kind == "webapp" && !name.isEmpty()) {
+        runAction("omarchy", {"webapp", "remove", name}, "appRemoved", "apps");
+        return;
+    }
+    if (kind == "tui" && !name.isEmpty()) {
+        runAction("omarchy", {"tui", "remove", name}, "appRemoved", "apps");
+        return;
+    }
+    if (desktopId.isEmpty() || desktopId.contains('/') || desktopId.contains(".."))
+        return;
+    const QString path = m_paths.userAppsDir + "/" + desktopId + ".desktop";
+    if (QFile::remove(path)) {
+        setStatus("appRemoved", {}, false);
+        refreshApps();
+    } else {
+        setStatus("actionFailed", path, true);
+    }
+}
+
+void Backend::setPluginEnabled(const QString &pluginId, bool enabled) {
+    if (pluginId.isEmpty())
+        return;
+    for (int i = 0; i < m_shellPlugins.size(); ++i) {
+        QVariantMap p = m_shellPlugins[i].toMap();
+        if (p.value("id").toString() == pluginId) {
+            p["enabled"] = enabled;
+            m_shellPlugins[i] = p;
+            emit pluginsChanged();
+            break;
+        }
+    }
+    runAction("omarchy", {"plugin", enabled ? "enable" : "disable", pluginId}, "saved", "apps");
+}
+
+void Backend::installPluginFromGit(const QString &gitUrl) {
+    const QString url = gitUrl.trimmed();
+    if (!url.startsWith("https://") && !url.startsWith("http://")
+        && !url.startsWith("git@") && !url.startsWith("ssh://")) {
+        setStatus("invalidPluginUrl", {}, true);
+        return;
+    }
+    runAction("omarchy", {"plugin", "add", url, "--enable", "--yes"}, "pluginInstalled", "apps", 60000);
+}
+
+void Backend::updatePlugin(const QString &pluginId) {
+    QStringList args{"plugin", "update"};
+    if (!pluginId.trimmed().isEmpty())
+        args << pluginId.trimmed();
+    args << "--yes";
+    runAction("omarchy", args, "pluginsUpdated", "apps", 60000);
+}
+
+void Backend::removePlugin(const QString &pluginId) {
+    if (pluginId.trimmed().isEmpty())
+        return;
+    runAction("omarchy", {"plugin", "remove", pluginId.trimmed(), "--yes"}, "pluginRemoved", "apps", 30000);
+}
+
+void Backend::clonePlugin(const QString &pluginId) {
+    if (pluginId.trimmed().isEmpty())
+        return;
+    runAction("omarchy", {"plugin", "clone", pluginId.trimmed()}, "pluginCloned", "apps", 30000);
+}
+
+void Backend::reloadPlugins() {
+    runAction("omarchy-shell", {"shell", "reloadPlugins"}, "restarted", "apps");
+}
+
+void Backend::runPrivilegedWithInput(const QString &polkitCmd, const QString &reason, const QStringList &pkexecArgs,
+                                     const QByteArray &stdinData, const QString &successKey,
+                                     const QString &refreshTarget) {
+    if (!m_runner)
+        return;
+
+    const bool wasBusy = m_pendingOps > 0;
+    ++m_pendingOps;
+    if (!wasBusy)
+        emit busyChanged();
+
+    auto runPkexec = [this, pkexecArgs, stdinData, successKey, refreshTarget]() {
+        m_runner->runWithInput(
+            "pkexec", pkexecArgs, stdinData,
+            [this, successKey, refreshTarget](const SystemRunner::Result &result) {
+                m_pendingOps = std::max(0, m_pendingOps - 1);
+                if (m_pendingOps == 0)
+                    emit busyChanged();
+
+                if (!result.started) {
+                    setStatus("missingTool", "pkexec", true);
+                } else if (result.timedOut) {
+                    setStatus("commandTimedOut", "pkexec", true);
+                } else if (result.exitCode == 126 || result.exitCode == 127) {
+                    // User dismissed the polkit authentication prompt.
+                    setStatus("authCancelled", {}, false);
+                } else if (result.exitCode != 0) {
+                    const QString detail = firstNonEmptyLine(
+                        result.stderrText.isEmpty() ? result.stdoutText : result.stderrText);
+                    setStatus("actionFailed", detail.isEmpty() ? QStringLiteral("pkexec") : detail, true);
+                } else if (!successKey.isEmpty()) {
+                    setStatus(successKey, {}, false);
+                }
+
+                if (!refreshTarget.isEmpty())
+                    refreshSection(refreshTarget);
+            },
+            45000, true);
+    };
+
+    // Provide Omarchy's polkit dialog a clear single-line reason before invoking pkexec.
+    if (m_runner->hasExecutable("omarchy-shell") && !polkitCmd.isEmpty() && !reason.isEmpty()) {
+        m_runner->run("omarchy-shell", {"-q", "omarchy.polkit", "expect", polkitCmd, reason},
+                      [runPkexec](const SystemRunner::Result &) { runPkexec(); }, 3000, false);
+    } else {
+        runPkexec();
+    }
+}
+
+void Backend::chooseUserAvatar(const QString &title) {
+    if (!m_filePicker) {
+        setStatus("missingTool", "xdg-desktop-portal", true);
+        return;
+    }
+    m_filePicker->openImage(title, [this](const QString &path, const QString &error) {
+        if (!error.isEmpty()) {
+            setStatus("actionFailed", error, true);
+            return;
+        }
+        if (!path.isEmpty())
+            setUserAvatar(path);
+    });
+}
+
+void Backend::setUserAvatar(const QString &imagePath) {
+    if (imagePath.isEmpty() || m_paths.userFaceFile.isEmpty())
+        return;
+
+    const QString targetPath = m_paths.userFaceFile;
+    const bool wasBusy = m_pendingOps > 0;
+    ++m_pendingOps;
+    if (!wasBusy)
+        emit busyChanged();
+
+    QPointer<Backend> guard(this);
+    auto locker = std::make_shared<QEventLoopLocker>();
+    QThread *worker = QThread::create([guard, locker, imagePath, targetPath]() {
+        QString error;
+        const QImage src(imagePath);
+        if (src.isNull()) {
+            error = QStringLiteral("Could not read image");
+        } else {
+            const QImage avatar = composeSquareAvatar(src, 512);
+            QDir().mkpath(QFileInfo(targetPath).absolutePath());
+            QSaveFile out(targetPath);
+            out.setDirectWriteFallback(false);
+            if (!out.open(QIODevice::WriteOnly) || !avatar.save(&out, "PNG") || !out.commit())
+                error = out.errorString();
+        }
+        if (guard) {
+            QMetaObject::invokeMethod(
+                guard,
+                [guard, error]() {
+                    if (!guard)
+                        return;
+                    guard->m_pendingOps = std::max(0, guard->m_pendingOps - 1);
+                    if (guard->m_pendingOps == 0)
+                        emit guard->busyChanged();
+                    if (!error.isEmpty()) {
+                        guard->setStatus("actionFailed", error, true);
+                        return;
+                    }
+                    ++guard->m_avatarRevision;
+                    guard->refreshUsers();
+                    guard->setStatus("avatarUpdated", {}, false);
+                },
+                Qt::QueuedConnection);
+        }
+    });
+    connect(worker, &QThread::finished, worker, &QObject::deleteLater);
+    worker->start();
+}
+
+void Backend::removeUserAvatar() {
+    if (m_paths.userFaceFile.isEmpty())
+        return;
+    if (QFileInfo::exists(m_paths.userFaceFile) && !QFile::remove(m_paths.userFaceFile)) {
+        setStatus("actionFailed", m_paths.userFaceFile, true);
+        return;
+    }
+    ++m_avatarRevision;
+    refreshUsers();
+    setStatus("avatarRemoved", {}, false);
+}
+
+void Backend::updateUserFullName(const QString &username, const QString &fullName) {
+    static const QRegularExpression validUser("^[a-z_][a-z0-9_-]*$");
+    if (!validUser.match(username).hasMatch())
+        return;
+    QString clean = fullName.trimmed();
+    clean.remove(':').remove('\n').remove('\r');
+    const QStringList args{"usermod", "-c", clean, username};
+    runPrivilegedWithInput(args.join(' '),
+                           QStringLiteral("Settings needs permission to update the display name for %1").arg(username),
+                           args, {}, "saved", "users");
+}
+
+void Backend::changeUserPassword(const QString &username, const QString &newPassword) {
+    static const QRegularExpression validUser("^[a-z_][a-z0-9_-]*$");
+    if (!validUser.match(username).hasMatch() || newPassword.isEmpty()
+        || newPassword.contains('\n') || newPassword.contains('\r')) {
+        setStatus("invalidPassword", {}, true);
+        return;
+    }
+    const QByteArray payload = (username + ":" + newPassword + "\n").toUtf8();
+    runPrivilegedWithInput("chpasswd",
+                           QStringLiteral("Settings needs permission to change the password for %1").arg(username),
+                           {"chpasswd"}, payload, "passwordChanged", "");
+}
+
+void Backend::createUserAccount(const QString &username, const QString &fullName, bool isAdmin,
+                                const QString &password) {
+    static const QRegularExpression validUser("^[a-z_][a-z0-9_-]*$");
+    const QString user = username.trimmed();
+    if (!validUser.match(user).hasMatch()) {
+        setStatus("invalidUsername", {}, true);
+        return;
+    }
+    QString cleanName = fullName.trimmed();
+    cleanName.remove(':').remove('\n').remove('\r');
+
+    QStringList args{"useradd", "-m"};
+    if (!cleanName.isEmpty())
+        args << "-c" << cleanName;
+    if (isAdmin)
+        args << "-G" << "wheel";
+    args << user;
+
+    if (!password.isEmpty() && !password.contains('\n') && !password.contains('\r')) {
+        // Create account, then set initial password over stdin pipe if creation succeeds.
+        const bool wasBusy = m_pendingOps > 0;
+        ++m_pendingOps;
+        if (!wasBusy)
+            emit busyChanged();
+
+        auto createStep = [this, args, user, password]() {
+            m_runner->run(
+                "pkexec", args,
+                [this, user, password](const SystemRunner::Result &res) {
+                    m_pendingOps = std::max(0, m_pendingOps - 1);
+                    if (m_pendingOps == 0)
+                        emit busyChanged();
+                    if (!res.ok()) {
+                        if (res.exitCode == 126 || res.exitCode == 127)
+                            setStatus("authCancelled", {}, false);
+                        else {
+                            const QString detail = firstNonEmptyLine(res.stderrText.isEmpty() ? res.stdoutText : res.stderrText);
+                            setStatus("actionFailed", detail.isEmpty() ? QStringLiteral("useradd") : detail, true);
+                        }
+                        return;
+                    }
+                    refreshUsers();
+                    const QByteArray payload = (user + ":" + password + "\n").toUtf8();
+                    runPrivilegedWithInput(
+                        "chpasswd",
+                        QStringLiteral("Settings needs permission to set the initial password for %1").arg(user),
+                        {"chpasswd"}, payload, "userCreated", "users");
+                },
+                45000, true);
+        };
+
+        if (m_runner && m_runner->hasExecutable("omarchy-shell")) {
+            m_runner->run("omarchy-shell",
+                          {"-q", "omarchy.polkit", "expect", args.join(' '),
+                           QStringLiteral("Settings needs permission to create user account %1").arg(user)},
+                          [createStep](const SystemRunner::Result &) { createStep(); }, 3000, false);
+        } else if (m_runner) {
+            createStep();
+        }
+        return;
+    }
+
+    runPrivilegedWithInput(args.join(' '),
+                           QStringLiteral("Settings needs permission to create user account %1").arg(user),
+                           args, {}, "userCreated", "users");
+}
+
+void Backend::setUserAdmin(const QString &username, bool isAdmin) {
+    static const QRegularExpression validUser("^[a-z_][a-z0-9_-]*$");
+    if (!validUser.match(username).hasMatch())
+        return;
+    if (!isAdmin) {
+        int adminCount = 0;
+        for (const QVariant &v : m_userAccounts)
+            if (v.toMap().value("isAdmin").toBool())
+                ++adminCount;
+        if (adminCount <= 1 && username == m_userName) {
+            setStatus("lastAdminGuard", {}, true);
+            return;
+        }
+    }
+    const QStringList args = isAdmin ? QStringList{"usermod", "-aG", "wheel", username}
+                                     : QStringList{"gpasswd", "-d", username, "wheel"};
+    runPrivilegedWithInput(args.join(' '),
+                           QStringLiteral("Settings needs permission to change administrator role for %1").arg(username),
+                           args, {}, "saved", "users");
+}
+
+void Backend::deleteUserAccount(const QString &username, bool deleteHome) {
+    static const QRegularExpression validUser("^[a-z_][a-z0-9_-]*$");
+    if (!validUser.match(username).hasMatch() || username == m_userName) {
+        setStatus("cannotDeleteCurrentUser", {}, true);
+        return;
+    }
+    QStringList args{"userdel"};
+    if (deleteHome)
+        args << "-r";
+    args << username;
+    runPrivilegedWithInput(args.join(' '),
+                           QStringLiteral("Settings needs permission to remove user account %1").arg(username),
+                           args, {}, "userRemoved", "users");
+}
+
+void Backend::launchSecuritySetup(const QString &kind) {
+    if (!m_runner)
+        return;
+    QString cmd;
+    if (kind == "fingerprint")
+        cmd = "omarchy-setup-security-fingerprint";
+    else if (kind == "fido2")
+        cmd = "omarchy-setup-security-fido2";
+    else if (kind == "drive")
+        cmd = "omarchy-drive-password";
+    else if (kind == "passwd")
+        cmd = "passwd";
+    else
+        return;
+
+    bool launched = false;
+    if (m_runner->hasExecutable("omarchy-launch-floating-terminal-with-presentation"))
+        launched = m_runner->launchDetached("omarchy-launch-floating-terminal-with-presentation", {cmd});
+    else if (m_runner->hasExecutable("xdg-terminal-exec"))
+        launched = m_runner->launchDetached("xdg-terminal-exec", {"-e", cmd});
+
+    if (launched)
+        setStatus("securityLaunched", {}, false);
+    else
+        setStatus("missingTool", cmd, true);
 }
 
 void Backend::systemAction(const QString &action) {

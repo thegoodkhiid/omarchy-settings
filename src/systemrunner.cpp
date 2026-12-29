@@ -21,6 +21,11 @@ bool ProcessSystemRunner::launchDetached(const QString &program, const QStringLi
 
 void ProcessSystemRunner::run(const QString &program, const QStringList &args, Callback callback,
                               int timeoutMs, bool keepAlive) {
+    runWithInput(program, args, {}, std::move(callback), timeoutMs, keepAlive);
+}
+
+void ProcessSystemRunner::runWithInput(const QString &program, const QStringList &args, const QByteArray &stdinData,
+                                       Callback callback, int timeoutMs, bool keepAlive) {
     // Keep the process alive independently of the window when a write command
     // is in flight so closing the app mid-apply never leaves a half-applied state.
     auto *process = new QProcess(keepAlive ? nullptr : this);
@@ -64,6 +69,13 @@ void ProcessSystemRunner::run(const QString &program, const QStringList &args, C
             [complete](int exitCode, QProcess::ExitStatus status) mutable {
                 complete(true, exitCode, status);
             });
+
+    if (!stdinData.isEmpty()) {
+        connect(process, &QProcess::started, process, [process, stdinData]() {
+            process->write(stdinData);
+            process->closeWriteChannel();
+        });
+    }
 
     timer->start();
     process->start(program, args);

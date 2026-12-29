@@ -141,11 +141,18 @@ Rectangle {
                 ctx.beginPath()
                 ctx.ellipse(cx - 3.5, cy - 7, 7, 14)
                 ctx.stroke()
-            } else if (badge.iconName === "defaults") {
+            } else if (badge.iconName === "defaults" || badge.iconName === "apps") {
                 ctx.strokeRect(cx - 6.5, cy - 6.5, 5.2, 5.2)
                 ctx.strokeRect(cx + 1.3, cy - 6.5, 5.2, 5.2)
                 ctx.strokeRect(cx - 6.5, cy + 1.3, 5.2, 5.2)
                 ctx.strokeRect(cx + 1.3, cy + 1.3, 5.2, 5.2)
+            } else if (badge.iconName === "users") {
+                ctx.beginPath()
+                ctx.arc(cx, cy - 3.2, 3.3, 0, Math.PI * 2)
+                ctx.stroke()
+                ctx.beginPath()
+                ctx.arc(cx, cy + 8.5, 6.8, Math.PI * 1.18, Math.PI * 1.82)
+                ctx.stroke()
             } else {
                 // about: info circle
                 ctx.beginPath()

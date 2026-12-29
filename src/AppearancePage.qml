@@ -7,16 +7,96 @@ ColumnLayout {
     Layout.fillWidth: true
     spacing: 12
 
+    function previewFillMode(mode) {
+        if (mode === "fit") return Image.PreserveAspectFit
+        if (mode === "stretch") return Image.Stretch
+        if (mode === "center") return Image.Pad
+        if (mode === "tile") return Image.Tile
+        return Image.PreserveAspectCrop
+    }
+
     SectionHeader {
         Layout.topMargin: 0
-        text: qsTr("THEME & WALLPAPER")
+        text: qsTr("WALLPAPER")
     }
 
     SettingsCard {
+        // Live wallpaper preview banner modeled after macOS & Windows 11 Personalization
+        Item {
+            Layout.fillWidth: true
+            implicitHeight: 228
+
+            Rectangle {
+                id: previewFrame
+                anchors.fill: parent
+                anchors.margins: 16
+                radius: Math.min(8, theme.radius)
+                color: theme.background
+                border.width: 1
+                border.color: theme.light ? Qt.rgba(0, 0, 0, 0.14) : Qt.rgba(1, 1, 1, 0.14)
+                clip: true
+
+                Image {
+                    id: wallpaperImage
+                    objectName: "wallpaperPreview"
+                    anchors.fill: parent
+                    anchors.margins: 1
+                    visible: backend.currentWallpaperUrl.toString() !== "" && !backend.currentWallpaperIsVideo
+                    source: backend.currentWallpaperUrl
+                    fillMode: previewFillMode(backend.wallpaperScaling)
+                    asynchronous: true
+                    smooth: true
+                    cache: false
+                }
+
+                Label {
+                    anchors.centerIn: parent
+                    visible: backend.currentWallpaperPath === "" || backend.currentWallpaperIsVideo
+                    text: backend.currentWallpaperIsVideo
+                          ? qsTr("Video wallpaper active")
+                          : qsTr("No wallpaper selected")
+                    font.pixelSize: 13
+                    color: theme.colors.muted
+                }
+
+                // Floating filename caption badge
+                Rectangle {
+                    visible: backend.currentWallpaperName !== ""
+                    anchors.left: parent.left
+                    anchors.bottom: parent.bottom
+                    anchors.margins: 10
+                    implicitWidth: Math.min(previewFrame.width - 24, captionLbl.implicitWidth + 18)
+                    implicitHeight: 26
+                    radius: Math.min(5, theme.radius)
+                    color: Qt.rgba(0, 0, 0, 0.62)
+
+                    Label {
+                        id: captionLbl
+                        anchors.fill: parent
+                        anchors.leftMargin: 9
+                        anchors.rightMargin: 9
+                        verticalAlignment: Text.AlignVCenter
+                        text: backend.currentWallpaperName
+                        font.pixelSize: 11
+                        font.weight: Font.Medium
+                        color: "#ffffff"
+                        elide: Text.ElideRight
+                    }
+                }
+            }
+        }
+
         SettingsRow {
-            topDivider: false
-            title: qsTr("Active Theme")
-            subtitle: backend.currentTheme !== "" ? backend.currentTheme : qsTr("System default")
+            title: qsTr("Wallpaper")
+            subtitle: backend.currentWallpaperName !== ""
+                      ? backend.currentWallpaperName
+                      : qsTr("Choose an image from this theme or from your files.")
+
+            AccentButton {
+                objectName: "chooseWallpaperButton"
+                text: qsTr("Choose Image…")
+                onClicked: backend.chooseWallpaperFile(qsTr("Choose Wallpaper"))
+            }
 
             AccentButton {
                 highlighted: true
@@ -25,10 +105,11 @@ ColumnLayout {
             }
         }
 
+        // Theme wallpaper strip for one-click selection
         Item {
-            visible: backend.availableThemes.length > 0
+            visible: backend.availableWallpapers.length > 0
             Layout.fillWidth: true
-            implicitHeight: themeFlow.implicitHeight + 28
+            implicitHeight: 88
 
             Rectangle {
                 anchors.top: parent.top
@@ -40,58 +121,116 @@ ColumnLayout {
                 color: theme.light ? Qt.rgba(0, 0, 0, 0.07) : Qt.rgba(1, 1, 1, 0.07)
             }
 
-            Flow {
-                id: themeFlow
-                anchors.left: parent.left
-                anchors.right: parent.right
-                anchors.top: parent.top
-                anchors.margins: 16
-                spacing: 8
+            Flickable {
+                anchors.fill: parent
+                anchors.leftMargin: 16
+                anchors.rightMargin: 16
+                anchors.topMargin: 14
+                anchors.bottomMargin: 14
+                clip: true
+                contentWidth: thumbRow.implicitWidth
+                contentHeight: height
+                flickableDirection: Flickable.HorizontalFlick
+                boundsBehavior: Flickable.StopAtBounds
 
-                Repeater {
-                    model: backend.availableThemes
-                    delegate: Rectangle {
-                        required property string modelData
-                        readonly property bool isCurrent: modelData === backend.currentTheme
+                Row {
+                    id: thumbRow
+                    spacing: 10
+                    height: parent.height
 
-                        implicitWidth: Math.min(220, themeChipLabel.implicitWidth + 24)
-                        implicitHeight: 34
-                        radius: Math.min(5, theme.radius)
-                        color: isCurrent
-                               ? theme.accent
-                               : (chipMouse.containsMouse
-                                  ? (theme.light ? Qt.rgba(0, 0, 0, 0.09) : Qt.rgba(1, 1, 1, 0.11))
-                                  : (theme.light ? Qt.rgba(0, 0, 0, 0.045) : Qt.rgba(1, 1, 1, 0.055)))
-                        border.width: 1
-                        border.color: isCurrent
-                                      ? theme.accent
-                                      : (theme.light ? Qt.rgba(0, 0, 0, 0.10) : Qt.rgba(1, 1, 1, 0.10))
+                    Repeater {
+                        model: backend.availableWallpapers
+                        delegate: Rectangle {
+                            required property var modelData
+                            readonly property bool active: modelData.path === backend.currentWallpaperPath
 
-                        Label {
-                            id: themeChipLabel
-                            anchors.fill: parent
-                            anchors.leftMargin: 12
-                            anchors.rightMargin: 12
-                            verticalAlignment: Text.AlignVCenter
-                            horizontalAlignment: Text.AlignHCenter
-                            text: modelData
-                            font.pixelSize: 12
-                            font.weight: isCurrent ? Font.DemiBold : Font.Normal
-                            color: isCurrent ? theme.accentForeground : theme.foreground
-                            elide: Text.ElideRight
-                        }
+                            width: 96
+                            height: 60
+                            radius: Math.min(5, theme.radius)
+                            color: theme.background
+                            border.width: active ? 2 : 1
+                            border.color: active
+                                          ? theme.accent
+                                          : (thumbMouse.containsMouse
+                                             ? theme.foreground
+                                             : (theme.light ? Qt.rgba(0, 0, 0, 0.14) : Qt.rgba(1, 1, 1, 0.14)))
+                            clip: true
 
-                        MouseArea {
-                            id: chipMouse
-                            anchors.fill: parent
-                            hoverEnabled: true
-                            cursorShape: Qt.PointingHandCursor
-                            onClicked: {
-                                if (!isCurrent)
-                                    backend.setTheme(modelData)
+                            Image {
+                                anchors.fill: parent
+                                anchors.margins: active ? 2 : 1
+                                visible: !modelData.isVideo
+                                source: modelData.url
+                                sourceSize.width: 192
+                                sourceSize.height: 120
+                                fillMode: Image.PreserveAspectCrop
+                                asynchronous: true
+                                smooth: true
+                            }
+
+                            Label {
+                                anchors.centerIn: parent
+                                visible: modelData.isVideo
+                                text: qsTr("Video")
+                                font.pixelSize: 11
+                                color: theme.colors.muted
+                            }
+
+                            MouseArea {
+                                id: thumbMouse
+                                anchors.fill: parent
+                                hoverEnabled: true
+                                cursorShape: Qt.PointingHandCursor
+                                onClicked: {
+                                    if (!active)
+                                        backend.setWallpaper(modelData.path)
+                                }
                             }
                         }
                     }
+                }
+            }
+        }
+
+        SettingsRow {
+            title: qsTr("Wallpaper Scaling")
+            subtitle: qsTr("Choose how the wallpaper fits your display.")
+
+            SegmentedBar {
+                objectName: "wallpaperScalingBar"
+                currentValue: backend.wallpaperScaling
+                options: [
+                    { value: "fill", label: qsTr("Fill") },
+                    { value: "fit", label: qsTr("Fit") },
+                    { value: "stretch", label: qsTr("Stretch") },
+                    { value: "center", label: qsTr("Center") },
+                    { value: "tile", label: qsTr("Tile") }
+                ]
+                onSelected: function(v) { backend.setWallpaperScaling(v) }
+            }
+        }
+    }
+
+    SectionHeader { text: qsTr("THEME") }
+
+    SettingsCard {
+        SettingsRow {
+            topDivider: false
+            title: qsTr("Active Theme")
+            subtitle: qsTr("Choose an Omarchy color palette from the installed themes.")
+
+            ComboBox {
+                id: themeBox
+                objectName: "themeComboBox"
+                implicitWidth: 230
+                Material.roundedScale: theme.radius
+                model: backend.availableThemes
+                currentIndex: Math.max(0, backend.availableThemes.indexOf(backend.currentTheme))
+                enabled: backend.availableThemes.length > 0
+                focusPolicy: Qt.NoFocus
+                onActivated: function(idx) {
+                    if (idx >= 0 && idx < backend.availableThemes.length)
+                        backend.setTheme(backend.availableThemes[idx])
                 }
             }
         }
@@ -153,7 +292,7 @@ ColumnLayout {
             subtitle: qsTr("Used in terminals, editors, and the desktop shell.")
 
             ComboBox {
-                implicitWidth: 220
+                implicitWidth: 230
                 Material.roundedScale: theme.radius
                 model: backend.availableFonts
                 currentIndex: Math.max(0, backend.availableFonts.indexOf(backend.currentFont))

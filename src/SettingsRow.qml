@@ -22,6 +22,7 @@ Item {
         color: row.clickable && hoverArea.containsMouse
                ? (theme.light ? Qt.rgba(0, 0, 0, 0.045) : Qt.rgba(1, 1, 1, 0.06))
                : "transparent"
+        Behavior on color { ColorAnimation { duration: 110 } }
     }
 
     Rectangle {

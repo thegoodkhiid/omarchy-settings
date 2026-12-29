@@ -8,14 +8,14 @@ Rectangle {
 
     Layout.fillWidth: true
     implicitHeight: inner.implicitHeight
-    radius: theme.radius
+    radius: Math.min(10, theme.radius)
     color: theme.light
-           ? Qt.rgba(0, 0, 0, 0.035)
-           : Qt.rgba(1, 1, 1, 0.045)
+           ? Qt.rgba(1, 1, 1, 0.78)
+           : Qt.rgba(1, 1, 1, 0.042)
     border.width: 1
     border.color: theme.light
-                  ? Qt.rgba(0, 0, 0, 0.09)
-                  : Qt.rgba(1, 1, 1, 0.09)
+                  ? Qt.rgba(0, 0, 0, 0.085)
+                  : Qt.rgba(1, 1, 1, 0.085)
 
     ColumnLayout {
         id: inner

@@ -5,10 +5,10 @@ import QtQuick.Layouts
 
 ApplicationWindow {
     id: win
-    width: 1060
-    height: 740
-    minimumWidth: 760
-    minimumHeight: 520
+    width: 1100
+    height: 760
+    minimumWidth: 780
+    minimumHeight: 540
     visible: true
     title: qsTr("Settings")
     color: theme.background
@@ -21,18 +21,36 @@ ApplicationWindow {
     readonly property bool rightToLeft: Qt.application.layoutDirection === Qt.RightToLeft
     property int currentPage: 0
     property string searchQuery: ""
-    property string pendingWifiSsid: ""
-    property string pendingSystemAction: ""
-    property string pendingSystemPrompt: ""
 
-    // Single-key shortcuts are disabled while typing in search or a modal dialog.
-    readonly property bool typing: searchInput.activeFocus || wifiPasswordDialog.opened || confirmActionDialog.opened
+    // Pending dialog state
+    property string pendingWifiSsid: ""
+    property string pendingConfirmKind: ""
+    property string pendingConfirmTitle: ""
+    property string pendingConfirmPrompt: ""
+    property string pendingConfirmArg1: ""
+    property string pendingConfirmArg2: ""
+    property string pendingConfirmArg3: ""
+    property string pendingEditUsername: ""
+    property string pendingPasswordUser: ""
+    property string passwordErrorText: ""
+    property string addUserErrorText: ""
+
+    // Single-key shortcuts are disabled while typing in any search field or dialog.
+    readonly property bool typing: searchInput.activeFocus
+                                   || appsPage.hasFocusInput
+                                   || wifiPasswordDialog.opened
+                                   || confirmActionDialog.opened
+                                   || installPluginDialog.opened
+                                   || editNameDialog.opened
+                                   || changePasswordDialog.opened
+                                   || addUserDialog.opened
 
     readonly property var categories: [
         {
             id: "network",
             icon: "network",
             color: theme.colors.blue || theme.accent,
+            groupBreak: false,
             title: qsTr("Wi-Fi & Network"),
             subtitle: qsTr("Wireless connections, Ethernet interfaces, DNS, and Wi-Fi band"),
             keywords: "wifi wi-fi wireless network internet ethernet dns cloudflare google band ip"
@@ -41,6 +59,7 @@ ApplicationWindow {
             id: "bluetooth",
             icon: "bluetooth",
             color: theme.colors.cyan || theme.accent,
+            groupBreak: false,
             title: qsTr("Bluetooth"),
             subtitle: qsTr("Paired accessories, wireless audio, and device visibility"),
             keywords: "bluetooth pair headphones mouse keyboard discoverable wireless"
@@ -49,6 +68,7 @@ ApplicationWindow {
             id: "sound",
             icon: "sound",
             color: theme.colors.red || theme.accent,
+            groupBreak: true,
             title: qsTr("Sound"),
             subtitle: qsTr("Output volume, microphone level, and active audio devices"),
             keywords: "sound audio volume speaker headphones microphone mic mute pipewire output input"
@@ -57,6 +77,7 @@ ApplicationWindow {
             id: "display",
             icon: "display",
             color: theme.colors.yellow || theme.accent,
+            groupBreak: false,
             title: qsTr("Display"),
             subtitle: qsTr("Monitors, brightness, Night Light, scaling, and text size"),
             keywords: "display monitor screen brightness night light warm scale rotation resolution text size font primary secondary mirror duplicate extend single"
@@ -65,14 +86,16 @@ ApplicationWindow {
             id: "appearance",
             icon: "appearance",
             color: theme.colors.magenta || theme.accent,
+            groupBreak: false,
             title: qsTr("Appearance"),
             subtitle: qsTr("Themes, wallpapers, window corners, transparency, fonts, and icons"),
-            keywords: "appearance theme wallpaper background dark light corners rounded sharp transparency glass blur animations font icons"
+            keywords: "appearance theme wallpaper background scaling fill fit stretch center tile dark light corners rounded sharp transparency glass blur animations font icons"
         },
         {
             id: "shell",
             icon: "shell",
             color: theme.colors.orange || theme.accent,
+            groupBreak: false,
             title: qsTr("Desktop & Shell"),
             subtitle: qsTr("Status bar placement, application dock, and fullscreen desktop"),
             keywords: "desktop shell bar top bottom dock hide autohide fullscreen workspace"
@@ -81,6 +104,7 @@ ApplicationWindow {
             id: "notifications",
             icon: "notifications",
             color: theme.colors.red || theme.accent,
+            groupBreak: false,
             title: qsTr("Notifications & Focus"),
             subtitle: qsTr("Do Not Disturb, idle screensaver, and crash capture alerts"),
             keywords: "notifications do not disturb dnd focus silence alerts screensaver crash"
@@ -89,6 +113,7 @@ ApplicationWindow {
             id: "power",
             icon: "power",
             color: theme.colors.green || theme.accent,
+            groupBreak: true,
             title: qsTr("Power & Battery"),
             subtitle: qsTr("Battery status, power profiles, Stay Awake, and idle lock timers"),
             keywords: "power battery charging performance balanced saver stay awake sleep suspend idle lock timeout"
@@ -97,32 +122,45 @@ ApplicationWindow {
             id: "input",
             icon: "input",
             color: theme.colors.cyan || theme.accent,
+            groupBreak: false,
             title: qsTr("Input & Devices"),
             subtitle: qsTr("Touchpad, touchscreen, keyboard top row, and hardware recovery"),
             keywords: "input touchpad trackpad touchscreen keyboard fn media keys restart hardware"
         },
         {
+            id: "apps",
+            icon: "apps",
+            color: theme.colors.magenta || theme.accent,
+            groupBreak: true,
+            title: qsTr("Apps & Plugins"),
+            subtitle: qsTr("Default applications, installed apps, and Omarchy shell plugins"),
+            keywords: "default apps applications installed plugins plugin widget bar extension browser terminal editor dictation agent chrome firefox foot code nvim"
+        },
+        {
+            id: "users",
+            icon: "users",
+            color: theme.colors.blue || theme.accent,
+            groupBreak: false,
+            title: qsTr("Users & Accounts"),
+            subtitle: qsTr("User profiles, profile picture, passwords, and authentication"),
+            keywords: "users user account profile picture avatar photo face password login admin administrator fingerprint fido2 security"
+        },
+        {
             id: "language",
             icon: "language",
             color: theme.colors.blue || theme.accent,
+            groupBreak: false,
             title: qsTr("Language & Region"),
             subtitle: qsTr("Display language, regional formats, time zone, and NTP clock sync"),
             keywords: "language region locale format timezone time date clock ntp"
         },
         {
-            id: "defaults",
-            icon: "defaults",
-            color: theme.colors.magenta || theme.accent,
-            title: qsTr("Default Apps"),
-            subtitle: qsTr("Default browser, terminal, editor, dictation, and coding agent"),
-            keywords: "default apps browser terminal editor dictation agent chrome firefox foot code nvim"
-        },
-        {
             id: "about",
             icon: "about",
             color: theme.accent,
+            groupBreak: false,
             title: qsTr("About"),
-            subtitle: qsTr("Device identity, hardware specifications, and session power actions"),
+            subtitle: qsTr("Device identity, hardware specifications, updates, and power actions"),
             keywords: "about system info hardware cpu ram memory disk storage gpu kernel version uptime reboot shutdown logout lock update check updates upgrade channel"
         }
     ]
@@ -136,7 +174,7 @@ ApplicationWindow {
                 || c.title.toLowerCase().indexOf(q) >= 0
                 || c.subtitle.toLowerCase().indexOf(q) >= 0
                 || c.keywords.indexOf(q) >= 0) {
-                out.push({ pageIndex: i, data: c })
+                out.push({ pageIndex: i, data: c, showDivider: q === "" && c.groupBreak })
             }
         }
         return out
@@ -164,6 +202,16 @@ ApplicationWindow {
         selectPage(visibleCategories[next].pageIndex)
     }
 
+    function openConfirm(kind, title, prompt, arg1, arg2, arg3) {
+        win.pendingConfirmKind = kind
+        win.pendingConfirmTitle = title
+        win.pendingConfirmPrompt = prompt
+        win.pendingConfirmArg1 = arg1 || ""
+        win.pendingConfirmArg2 = arg2 || ""
+        win.pendingConfirmArg3 = arg3 || ""
+        confirmActionDialog.open()
+    }
+
     function translatedStatus(key, detail) {
         if (key === "saved") return qsTr("Settings updated")
         if (key === "themeApplied") return qsTr("Theme applied")
@@ -178,6 +226,24 @@ ApplicationWindow {
         if (key === "bluetoothDisconnected") return qsTr("Bluetooth device disconnected")
         if (key === "restarted") return qsTr("Service restarted")
         if (key === "updateLaunched") return qsTr("Opened Omarchy Update in terminal")
+        if (key === "appLaunched") return qsTr("Application launched")
+        if (key === "appRemoved") return qsTr("Application removed")
+        if (key === "pluginInstalled") return qsTr("Plugin installed and enabled")
+        if (key === "pluginsUpdated") return qsTr("Plugins updated")
+        if (key === "pluginRemoved") return qsTr("Plugin removed")
+        if (key === "pluginCloned") return qsTr("Plugin cloned to your config")
+        if (key === "invalidPluginUrl") return qsTr("Enter a valid Git repository URL (https:// or git@)")
+        if (key === "avatarUpdated") return qsTr("Profile picture updated")
+        if (key === "avatarRemoved") return qsTr("Profile picture removed")
+        if (key === "passwordChanged") return qsTr("Password updated")
+        if (key === "userCreated") return qsTr("User account created")
+        if (key === "userRemoved") return qsTr("User account removed")
+        if (key === "authCancelled") return qsTr("Authentication cancelled")
+        if (key === "invalidPassword") return qsTr("Enter a valid non-empty password")
+        if (key === "invalidUsername") return qsTr("Use lowercase letters, digits, underscores, or hyphens")
+        if (key === "lastAdminGuard") return qsTr("Cannot remove administrator role from the only admin account")
+        if (key === "cannotDeleteCurrentUser") return qsTr("Cannot remove the currently signed-in user")
+        if (key === "securityLaunched") return qsTr("Opened security setup in terminal")
         if (key === "missingTool") return qsTr("Required tool not found: %1").arg(detail)
         if (key === "commandTimedOut") return qsTr("Command timed out: %1").arg(detail)
         if (key === "actionFailed") return qsTr("Action failed: %1").arg(detail)
@@ -197,13 +263,20 @@ ApplicationWindow {
     Shortcut { sequence: "Down"; enabled: !win.typing && !help.opened; onActivated: win.stepCategory(1) }
     Shortcut { sequence: "K"; enabled: !win.typing && !help.opened; onActivated: win.stepCategory(-1) }
     Shortcut { sequence: "J"; enabled: !win.typing && !help.opened; onActivated: win.stepCategory(1) }
+    Shortcut { sequence: "1"; enabled: !win.typing && !help.opened && win.currentPage === 9; onActivated: appsPage.activeTab = "defaults" }
+    Shortcut { sequence: "2"; enabled: !win.typing && !help.opened && win.currentPage === 9; onActivated: appsPage.activeTab = "installed" }
+    Shortcut { sequence: "3"; enabled: !win.typing && !help.opened && win.currentPage === 9; onActivated: appsPage.activeTab = "plugins" }
     Shortcut {
         sequence: "Escape"
-        enabled: searchInput.activeFocus || win.searchQuery !== ""
+        enabled: searchInput.activeFocus || win.searchQuery !== "" || appsPage.hasFocusInput
         onActivated: {
-            win.searchQuery = ""
-            searchInput.text = ""
-            searchInput.focus = false
+            if (appsPage.hasFocusInput) {
+                appsPage.clearFocus()
+            } else {
+                win.searchQuery = ""
+                searchInput.text = ""
+                searchInput.focus = false
+            }
         }
     }
 
@@ -216,35 +289,39 @@ ApplicationWindow {
             anchors.fill: parent
             spacing: 0
 
-            // Left sidebar (macOS System Settings / Windows 11 Settings navigation)
+            // Left sidebar (macOS Sequoia & Windows 11 24H2 Settings style)
             Rectangle {
-                Layout.preferredWidth: 268
+                Layout.preferredWidth: 272
                 Layout.fillHeight: true
-                color: theme.light ? Qt.rgba(0, 0, 0, 0.03) : Qt.rgba(1, 1, 1, 0.025)
+                color: theme.light ? Qt.rgba(0, 0, 0, 0.032) : Qt.rgba(1, 1, 1, 0.024)
 
                 ColumnLayout {
                     anchors.fill: parent
-                    anchors.topMargin: 16
+                    anchors.topMargin: 14
                     anchors.bottomMargin: 12
                     anchors.leftMargin: 12
                     anchors.rightMargin: 12
                     spacing: 10
 
-                    // User & device card
+                    // User profile hero tile (opens Users & Accounts)
                     Rectangle {
                         Layout.fillWidth: true
-                        implicitHeight: 58
-                        radius: theme.radius
-                        color: userHover.containsMouse
-                               ? (theme.light ? Qt.rgba(0, 0, 0, 0.06) : Qt.rgba(1, 1, 1, 0.07))
-                               : "transparent"
+                        implicitHeight: 62
+                        radius: Math.min(8, theme.radius)
+                        color: win.currentPage === 10
+                               ? (theme.light ? Qt.rgba(0, 0, 0, 0.08) : Qt.rgba(1, 1, 1, 0.09))
+                               : (userHover.containsMouse
+                                  ? (theme.light ? Qt.rgba(0, 0, 0, 0.05) : Qt.rgba(1, 1, 1, 0.06))
+                                  : "transparent")
+
+                        Behavior on color { ColorAnimation { duration: 110 } }
 
                         MouseArea {
                             id: userHover
                             anchors.fill: parent
                             hoverEnabled: true
                             cursorShape: Qt.PointingHandCursor
-                            onClicked: win.selectPage(11)
+                            onClicked: win.selectPage(10)
                         }
 
                         RowLayout {
@@ -253,28 +330,21 @@ ApplicationWindow {
                             anchors.rightMargin: 8
                             spacing: 12
 
-                            Rectangle {
-                                Layout.preferredWidth: 38
-                                Layout.preferredHeight: 38
-                                radius: 19
-                                color: theme.accent
-
-                                Label {
-                                    anchors.centerIn: parent
-                                    text: backend.userName !== "" ? backend.userName.charAt(0).toUpperCase() : "O"
-                                    font.pixelSize: 16
-                                    font.weight: Font.Bold
-                                    color: theme.accentForeground
-                                }
+                            UserAvatar {
+                                displayName: backend.userFullName !== "" ? backend.userFullName : backend.userName
+                                avatarUrl: backend.userAvatarUrl
+                                hasAvatar: backend.hasUserAvatar
+                                diameter: 42
                             }
 
                             ColumnLayout {
                                 Layout.fillWidth: true
-                                spacing: 1
+                                spacing: 2
 
                                 Label {
                                     Layout.fillWidth: true
-                                    text: backend.userName !== "" ? backend.userName : qsTr("User")
+                                    text: backend.userFullName !== "" ? backend.userFullName
+                                          : (backend.userName !== "" ? backend.userName : qsTr("User"))
                                     font.pixelSize: 14
                                     font.weight: Font.DemiBold
                                     color: theme.foreground
@@ -285,7 +355,7 @@ ApplicationWindow {
                                 Label {
                                     Layout.fillWidth: true
                                     text: backend.omarchyVersion !== ""
-                                          ? "%1 • %2".arg(backend.hostName).arg(backend.omarchyVersion)
+                                          ? "%1 • Omarchy %2".arg(backend.hostName).arg(backend.omarchyVersion)
                                           : backend.hostName
                                     font.pixelSize: 11
                                     color: theme.colors.muted
@@ -296,22 +366,44 @@ ApplicationWindow {
                         }
                     }
 
-                    // Search box
+                    // Search box with crisp vector magnifying glass
                     Rectangle {
                         Layout.fillWidth: true
                         implicitHeight: 36
-                        radius: Math.min(6, theme.radius)
-                        color: theme.light ? Qt.rgba(0, 0, 0, 0.055) : Qt.rgba(1, 1, 1, 0.065)
+                        radius: Math.min(7, theme.radius)
+                        color: theme.light ? Qt.rgba(1, 1, 1, 0.85) : Qt.rgba(1, 1, 1, 0.065)
                         border.width: 1
                         border.color: searchInput.activeFocus
                                       ? theme.accent
-                                      : (theme.light ? Qt.rgba(0, 0, 0, 0.09) : Qt.rgba(1, 1, 1, 0.09))
+                                      : (theme.light ? Qt.rgba(0, 0, 0, 0.10) : Qt.rgba(1, 1, 1, 0.09))
+
+                        Behavior on border.color { ColorAnimation { duration: 110 } }
 
                         RowLayout {
                             anchors.fill: parent
                             anchors.leftMargin: 10
                             anchors.rightMargin: 8
-                            spacing: 6
+                            spacing: 8
+
+                            Canvas {
+                                Layout.preferredWidth: 14
+                                Layout.preferredHeight: 14
+                                antialiasing: true
+                                onPaint: {
+                                    const ctx = getContext("2d")
+                                    ctx.reset()
+                                    ctx.strokeStyle = theme.colors.muted
+                                    ctx.lineWidth = 1.6
+                                    ctx.lineCap = "round"
+                                    ctx.beginPath()
+                                    ctx.arc(6, 6, 4.3, 0, Math.PI * 2)
+                                    ctx.stroke()
+                                    ctx.beginPath()
+                                    ctx.moveTo(9.3, 9.3)
+                                    ctx.lineTo(12.8, 12.8)
+                                    ctx.stroke()
+                                }
+                            }
 
                             TextInput {
                                 id: searchInput
@@ -323,6 +415,7 @@ ApplicationWindow {
                                 font.pixelSize: 13
                                 clip: true
                                 verticalAlignment: TextInput.AlignVCenter
+                                onAccepted: searchInput.focus = false
                                 onTextChanged: {
                                     win.searchQuery = text
                                     if (win.visibleCategories.length > 0) {
@@ -366,7 +459,7 @@ ApplicationWindow {
                         }
                     }
 
-                    // Category list
+                    // Grouped category list
                     Item {
                         Layout.fillWidth: true
                         Layout.fillHeight: true
@@ -380,60 +473,82 @@ ApplicationWindow {
                             model: win.visibleCategories
                             ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
 
-                            delegate: Rectangle {
+                            delegate: Item {
                                 required property var modelData
                                 readonly property bool selected: modelData.pageIndex === win.currentPage
+                                readonly property bool showDiv: modelData.showDivider === true
 
                                 width: ListView.view.width
-                                height: 42
-                                radius: Math.min(6, theme.radius)
-                                color: selected
-                                       ? (theme.light ? Qt.rgba(0, 0, 0, 0.08) : Qt.rgba(1, 1, 1, 0.10))
-                                       : (rowMouse.containsMouse
-                                          ? (theme.light ? Qt.rgba(0, 0, 0, 0.04) : Qt.rgba(1, 1, 1, 0.05))
-                                          : "transparent")
+                                height: showDiv ? 49 : 40
 
-                                // Windows 11-style active accent pill along the leading edge
                                 Rectangle {
-                                    visible: selected
-                                    width: 3
-                                    height: 18
-                                    radius: 2
-                                    color: theme.accent
+                                    visible: showDiv
+                                    anchors.top: parent.top
+                                    anchors.topMargin: 4
                                     anchors.left: parent.left
-                                    anchors.leftMargin: 3
-                                    anchors.verticalCenter: parent.verticalCenter
+                                    anchors.right: parent.right
+                                    anchors.leftMargin: 8
+                                    anchors.rightMargin: 8
+                                    height: 1
+                                    color: theme.light ? Qt.rgba(0, 0, 0, 0.08) : Qt.rgba(1, 1, 1, 0.08)
                                 }
 
-                                RowLayout {
-                                    anchors.fill: parent
-                                    anchors.leftMargin: 10
-                                    anchors.rightMargin: 10
-                                    spacing: 10
+                                Rectangle {
+                                    anchors.left: parent.left
+                                    anchors.right: parent.right
+                                    anchors.bottom: parent.bottom
+                                    height: 40
+                                    radius: Math.min(7, theme.radius)
+                                    color: selected
+                                           ? (theme.light ? Qt.rgba(0, 0, 0, 0.085) : Qt.rgba(1, 1, 1, 0.10))
+                                           : (rowMouse.containsMouse
+                                              ? (theme.light ? Qt.rgba(0, 0, 0, 0.04) : Qt.rgba(1, 1, 1, 0.05))
+                                              : "transparent")
 
-                                    CategoryGlyph {
-                                        iconName: modelData.data.icon
-                                        badgeColor: modelData.data.color
-                                        active: selected
+                                    Behavior on color { ColorAnimation { duration: 110 } }
+
+                                    // Windows 11-style active accent pill along leading edge
+                                    Rectangle {
+                                        visible: selected
+                                        width: 3
+                                        height: 18
+                                        radius: 2
+                                        color: theme.accent
+                                        anchors.left: parent.left
+                                        anchors.leftMargin: 3
+                                        anchors.verticalCenter: parent.verticalCenter
                                     }
 
-                                    Label {
-                                        Layout.fillWidth: true
-                                        text: modelData.data.title
-                                        font.pixelSize: 13
-                                        font.weight: selected ? Font.DemiBold : Font.Normal
-                                        color: theme.foreground
-                                        horizontalAlignment: Text.AlignLeft
-                                        elide: Text.ElideRight
-                                    }
-                                }
+                                    RowLayout {
+                                        anchors.fill: parent
+                                        anchors.leftMargin: 10
+                                        anchors.rightMargin: 10
+                                        spacing: 10
 
-                                MouseArea {
-                                    id: rowMouse
-                                    anchors.fill: parent
-                                    hoverEnabled: true
-                                    cursorShape: Qt.PointingHandCursor
-                                    onClicked: win.selectPage(modelData.pageIndex)
+                                        CategoryGlyph {
+                                            iconName: modelData.data.icon
+                                            badgeColor: modelData.data.color
+                                            active: selected
+                                        }
+
+                                        Label {
+                                            Layout.fillWidth: true
+                                            text: modelData.data.title
+                                            font.pixelSize: 13
+                                            font.weight: selected ? Font.DemiBold : Font.Normal
+                                            color: theme.foreground
+                                            horizontalAlignment: Text.AlignLeft
+                                            elide: Text.ElideRight
+                                        }
+                                    }
+
+                                    MouseArea {
+                                        id: rowMouse
+                                        anchors.fill: parent
+                                        hoverEnabled: true
+                                        cursorShape: Qt.PointingHandCursor
+                                        onClicked: win.selectPage(modelData.pageIndex)
+                                    }
                                 }
                             }
                         }
@@ -450,13 +565,14 @@ ApplicationWindow {
                         }
                     }
 
-                    // Bottom hint
+                    // Bottom shortcut hint
                     Label {
                         Layout.fillWidth: true
                         Layout.leftMargin: 6
                         text: qsTr("Press ? for shortcuts")
                         font.pixelSize: 11
                         color: theme.colors.muted
+                        horizontalAlignment: Text.AlignLeft
                         elide: Text.ElideRight
                     }
                 }
@@ -481,7 +597,7 @@ ApplicationWindow {
                     // Page header
                     Item {
                         Layout.fillWidth: true
-                        implicitHeight: headerRow.implicitHeight + 36
+                        implicitHeight: headerRow.implicitHeight + 34
 
                         RowLayout {
                             id: headerRow
@@ -553,7 +669,7 @@ ApplicationWindow {
                         Layout.rightMargin: 28
                         Layout.topMargin: 12
                         implicitHeight: statusRow.implicitHeight + 16
-                        radius: Math.min(6, theme.radius)
+                        radius: Math.min(7, theme.radius)
                         color: backend.statusIsError
                                ? Qt.alpha(theme.colors.red || "#f7768e", 0.16)
                                : Qt.alpha(theme.colors.green || theme.accent, 0.16)
@@ -577,6 +693,7 @@ ApplicationWindow {
                                 text: win.translatedStatus(backend.statusKey, backend.statusDetail)
                                 font.pixelSize: 13
                                 color: theme.foreground
+                                horizontalAlignment: Text.AlignLeft
                                 wrapMode: Text.Wrap
                             }
 
@@ -594,7 +711,7 @@ ApplicationWindow {
                         Layout.fillHeight: true
                         clip: true
                         contentWidth: width
-                        contentHeight: pageStack.implicitHeight + 48
+                        contentHeight: pageStack.implicitHeight + 52
                         boundsBehavior: Flickable.StopAtBounds
                         ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
 
@@ -603,7 +720,7 @@ ApplicationWindow {
                             anchors.top: parent.top
                             anchors.topMargin: 20
                             anchors.horizontalCenter: parent.horizontalCenter
-                            width: Math.min(pageScroll.width - 56, 760)
+                            width: Math.min(pageScroll.width - 56, 800)
                             currentIndex: win.currentPage
 
                             NetworkPage {
@@ -620,13 +737,56 @@ ApplicationWindow {
                             NotificationsPage {}
                             PowerPage {}
                             InputPage {}
+                            AppsPage {
+                                id: appsPage
+                                onActiveTabChanged: pageScroll.contentY = 0
+                                onRequestInstallPlugin: installPluginDialog.open()
+                                onRequestRemovePlugin: function(pluginId, pluginName) {
+                                    win.openConfirm("removePlugin",
+                                                    qsTr("Remove Plugin"),
+                                                    qsTr("Remove the shell plugin \"%1\"?").arg(pluginName),
+                                                    pluginId)
+                                }
+                                onRequestRemoveApp: function(desktopId, kind, appName) {
+                                    win.openConfirm("removeApp",
+                                                    qsTr("Remove Application"),
+                                                    qsTr("Remove \"%1\" from your launcher?").arg(appName),
+                                                    desktopId, kind, appName)
+                                }
+                            }
+                            UsersPage {
+                                onRequestEditName: function(username, currentFullName) {
+                                    win.pendingEditUsername = username
+                                    editNameField.text = currentFullName
+                                    editNameDialog.open()
+                                }
+                                onRequestChangePassword: function(username) {
+                                    win.pendingPasswordUser = username
+                                    newPassField.text = ""
+                                    confirmPassField.text = ""
+                                    win.passwordErrorText = ""
+                                    changePasswordDialog.open()
+                                }
+                                onRequestAddUser: {
+                                    addUsernameField.text = ""
+                                    addFullNameField.text = ""
+                                    addUserPassField.text = ""
+                                    addUserConfirmField.text = ""
+                                    addUserAdminSwitch.checked = false
+                                    win.addUserErrorText = ""
+                                    addUserDialog.open()
+                                }
+                                onRequestDeleteUser: function(username) {
+                                    win.openConfirm("deleteUser",
+                                                    qsTr("Remove User Account"),
+                                                    qsTr("Remove user account \"%1\" and its home directory?").arg(username),
+                                                    username)
+                                }
+                            }
                             LanguagePage {}
-                            DefaultsPage {}
                             AboutPage {
                                 onRequestSystemAction: function(action, prompt) {
-                                    win.pendingSystemAction = action
-                                    win.pendingSystemPrompt = prompt
-                                    confirmActionDialog.open()
+                                    win.openConfirm("systemAction", qsTr("Confirm Action"), prompt, action)
                                 }
                             }
                         }
@@ -654,9 +814,7 @@ ApplicationWindow {
             wifiPassField.text = ""
             wifiPassField.forceActiveFocus()
         }
-        onAccepted: {
-            backend.connectWifi(win.pendingWifiSsid, wifiPassField.text)
-        }
+        onAccepted: backend.connectWifi(win.pendingWifiSsid, wifiPassField.text)
 
         ColumnLayout {
             implicitWidth: 340
@@ -682,13 +840,13 @@ ApplicationWindow {
         }
     }
 
-    // Confirmation Dialog for destructive session actions
+    // Install Plugin from Git Dialog
     Dialog {
-        id: confirmActionDialog
-        objectName: "confirmActionDialog"
+        id: installPluginDialog
+        objectName: "installPluginDialog"
         anchors.centerIn: Overlay.overlay
         modal: true
-        title: qsTr("Confirm Action")
+        title: qsTr("Install Shell Plugin")
         Material.roundedScale: theme.radius
         background: Rectangle {
             color: theme.background
@@ -696,17 +854,269 @@ ApplicationWindow {
             radius: theme.radius
         }
         standardButtons: Dialog.Ok | Dialog.Cancel
-        onAccepted: backend.systemAction(win.pendingSystemAction)
+        onOpened: {
+            pluginUrlField.text = ""
+            pluginUrlField.forceActiveFocus()
+        }
+        onAccepted: {
+            if (pluginUrlField.text.trim() !== "")
+                backend.installPluginFromGit(pluginUrlField.text.trim())
+        }
+
+        ColumnLayout {
+            implicitWidth: 380
+            spacing: 12
+            LayoutMirroring.enabled: win.rightToLeft
+            LayoutMirroring.childrenInherit: true
+
+            Label {
+                Layout.fillWidth: true
+                text: qsTr("Enter the Git repository URL of the Omarchy shell plugin to install.")
+                wrapMode: Text.Wrap
+                color: theme.colors.muted
+                font.pixelSize: 13
+            }
+
+            TextField {
+                id: pluginUrlField
+                Layout.fillWidth: true
+                placeholderText: "https://github.com/user/plugin-repo"
+                onAccepted: installPluginDialog.accept()
+            }
+        }
+    }
+
+    // Edit User Display Name Dialog
+    Dialog {
+        id: editNameDialog
+        objectName: "editNameDialog"
+        anchors.centerIn: Overlay.overlay
+        modal: true
+        title: qsTr("Edit Display Name")
+        Material.roundedScale: theme.radius
+        background: Rectangle {
+            color: theme.background
+            border.color: theme.colors.selection
+            radius: theme.radius
+        }
+        standardButtons: Dialog.Ok | Dialog.Cancel
+        onOpened: editNameField.forceActiveFocus()
+        onAccepted: backend.updateUserFullName(win.pendingEditUsername, editNameField.text)
 
         ColumnLayout {
             implicitWidth: 340
+            spacing: 12
+            LayoutMirroring.enabled: win.rightToLeft
+            LayoutMirroring.childrenInherit: true
+
+            TextField {
+                id: editNameField
+                Layout.fillWidth: true
+                placeholderText: qsTr("Full Name")
+                onAccepted: editNameDialog.accept()
+            }
+        }
+    }
+
+    // Change Password Dialog
+    Dialog {
+        id: changePasswordDialog
+        objectName: "changePasswordDialog"
+        anchors.centerIn: Overlay.overlay
+        modal: true
+        title: qsTr("Change Password for %1").arg(win.pendingPasswordUser)
+        Material.roundedScale: theme.radius
+        background: Rectangle {
+            color: theme.background
+            border.color: theme.colors.selection
+            radius: theme.radius
+        }
+        standardButtons: Dialog.Ok | Dialog.Cancel
+        onOpened: newPassField.forceActiveFocus()
+        onAccepted: {
+            if (newPassField.text === "") {
+                win.passwordErrorText = qsTr("Password cannot be empty.")
+                changePasswordDialog.open()
+                return
+            }
+            if (newPassField.text !== confirmPassField.text) {
+                win.passwordErrorText = qsTr("Passwords do not match.")
+                changePasswordDialog.open()
+                return
+            }
+            backend.changeUserPassword(win.pendingPasswordUser, newPassField.text)
+            newPassField.text = ""
+            confirmPassField.text = ""
+        }
+
+        ColumnLayout {
+            implicitWidth: 360
+            spacing: 12
+            LayoutMirroring.enabled: win.rightToLeft
+            LayoutMirroring.childrenInherit: true
+
+            Label {
+                Layout.fillWidth: true
+                text: qsTr("You will be asked to authorize with your current administrator password.")
+                wrapMode: Text.Wrap
+                color: theme.colors.muted
+                font.pixelSize: 12
+            }
+
+            TextField {
+                id: newPassField
+                Layout.fillWidth: true
+                placeholderText: qsTr("New Password")
+                echoMode: TextInput.Password
+            }
+
+            TextField {
+                id: confirmPassField
+                Layout.fillWidth: true
+                placeholderText: qsTr("Confirm New Password")
+                echoMode: TextInput.Password
+                onAccepted: changePasswordDialog.accept()
+            }
+
+            Label {
+                visible: win.passwordErrorText !== ""
+                Layout.fillWidth: true
+                text: win.passwordErrorText
+                color: theme.colors.red || "#f7768e"
+                font.pixelSize: 12
+                wrapMode: Text.Wrap
+            }
+        }
+    }
+
+    // Add User Dialog
+    Dialog {
+        id: addUserDialog
+        objectName: "addUserDialog"
+        anchors.centerIn: Overlay.overlay
+        modal: true
+        title: qsTr("Add User Account")
+        Material.roundedScale: theme.radius
+        background: Rectangle {
+            color: theme.background
+            border.color: theme.colors.selection
+            radius: theme.radius
+        }
+        standardButtons: Dialog.Ok | Dialog.Cancel
+        onOpened: addUsernameField.forceActiveFocus()
+        onAccepted: {
+            const uname = addUsernameField.text.trim()
+            if (!/^[a-z_][a-z0-9_-]*$/.test(uname)) {
+                win.addUserErrorText = qsTr("Use lowercase letters, digits, underscores, or hyphens")
+                addUserDialog.open()
+                return
+            }
+            if (addUserPassField.text !== addUserConfirmField.text) {
+                win.addUserErrorText = qsTr("Passwords do not match.")
+                addUserDialog.open()
+                return
+            }
+            backend.createUserAccount(uname, addFullNameField.text.trim(),
+                                      addUserAdminSwitch.checked, addUserPassField.text)
+            addUserPassField.text = ""
+            addUserConfirmField.text = ""
+        }
+
+        ColumnLayout {
+            implicitWidth: 380
+            spacing: 10
+            LayoutMirroring.enabled: win.rightToLeft
+            LayoutMirroring.childrenInherit: true
+
+            TextField {
+                id: addUsernameField
+                Layout.fillWidth: true
+                placeholderText: qsTr("Username (lowercase)")
+            }
+
+            TextField {
+                id: addFullNameField
+                Layout.fillWidth: true
+                placeholderText: qsTr("Full Name")
+            }
+
+            RowLayout {
+                Layout.fillWidth: true
+
+                Label {
+                    Layout.fillWidth: true
+                    text: qsTr("Administrator (wheel group)")
+                    font.pixelSize: 13
+                    color: theme.foreground
+                    horizontalAlignment: Text.AlignLeft
+                }
+
+                Switch {
+                    id: addUserAdminSwitch
+                    focusPolicy: Qt.NoFocus
+                }
+            }
+
+            TextField {
+                id: addUserPassField
+                Layout.fillWidth: true
+                placeholderText: qsTr("Initial Password")
+                echoMode: TextInput.Password
+            }
+
+            TextField {
+                id: addUserConfirmField
+                Layout.fillWidth: true
+                placeholderText: qsTr("Confirm Password")
+                echoMode: TextInput.Password
+                onAccepted: addUserDialog.accept()
+            }
+
+            Label {
+                visible: win.addUserErrorText !== ""
+                Layout.fillWidth: true
+                text: win.addUserErrorText
+                color: theme.colors.red || "#f7768e"
+                font.pixelSize: 12
+                wrapMode: Text.Wrap
+            }
+        }
+    }
+
+    // Confirmation Dialog for destructive actions
+    Dialog {
+        id: confirmActionDialog
+        objectName: "confirmActionDialog"
+        anchors.centerIn: Overlay.overlay
+        modal: true
+        title: win.pendingConfirmTitle
+        Material.roundedScale: theme.radius
+        background: Rectangle {
+            color: theme.background
+            border.color: theme.colors.selection
+            radius: theme.radius
+        }
+        standardButtons: Dialog.Ok | Dialog.Cancel
+        onAccepted: {
+            if (win.pendingConfirmKind === "systemAction")
+                backend.systemAction(win.pendingConfirmArg1)
+            else if (win.pendingConfirmKind === "removePlugin")
+                backend.removePlugin(win.pendingConfirmArg1)
+            else if (win.pendingConfirmKind === "removeApp")
+                backend.removeUserApp(win.pendingConfirmArg1, win.pendingConfirmArg2, win.pendingConfirmArg3)
+            else if (win.pendingConfirmKind === "deleteUser")
+                backend.deleteUserAccount(win.pendingConfirmArg1, true)
+        }
+
+        ColumnLayout {
+            implicitWidth: 360
             spacing: 8
             LayoutMirroring.enabled: win.rightToLeft
             LayoutMirroring.childrenInherit: true
 
             Label {
                 Layout.fillWidth: true
-                text: win.pendingSystemPrompt
+                text: win.pendingConfirmPrompt
                 wrapMode: Text.Wrap
                 font.pixelSize: 14
                 color: theme.foreground
