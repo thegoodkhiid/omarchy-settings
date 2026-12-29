@@ -124,8 +124,8 @@ ApplicationWindow {
             color: theme.colors.cyan || theme.accent,
             groupBreak: false,
             title: qsTr("Input & Devices"),
-            subtitle: qsTr("Touchpad, touchscreen, keyboard top row, and hardware recovery"),
-            keywords: "input touchpad trackpad touchscreen keyboard fn media keys restart hardware"
+            subtitle: qsTr("Mouse sensitivity, acceleration, scroll speed, touchpad, and keyboard"),
+            keywords: "input mouse pointer speed sensitivity acceleration accel flat adaptive scroll scrolling natural left handed touchpad trackpad tap click palm touchscreen keyboard fn media keys restart hardware"
         },
         {
             id: "apps",

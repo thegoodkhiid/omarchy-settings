@@ -1372,6 +1372,118 @@ void Backend::refreshInput() {
             }
         }
     });
+
+    auto queryOption = [this](const QString &opt, std::function<void(const QJsonObject &)> handler) {
+        runQuery("hyprctl", {"-j", "getoption", opt}, [handler = std::move(handler)](const SystemRunner::Result &res) {
+            if (!res.ok())
+                return;
+            const QJsonObject obj = QJsonDocument::fromJson(res.stdoutText.toUtf8()).object();
+            if (!obj.isEmpty())
+                handler(obj);
+        });
+    };
+
+    queryOption("input:sensitivity", [this](const QJsonObject &obj) {
+        if (obj.contains("float")) {
+            m_pointerSensitivity = std::clamp(obj.value("float").toDouble(0.0), -1.0, 1.0);
+            emit inputChanged();
+        }
+    });
+    queryOption("input:accel_profile", [this](const QJsonObject &obj) {
+        const QString s = obj.value("str").toString().trimmed();
+        m_accelProfile = (s == "flat") ? QStringLiteral("flat") : QStringLiteral("adaptive");
+        emit inputChanged();
+    });
+    queryOption("input:scroll_factor", [this](const QJsonObject &obj) {
+        if (obj.contains("float")) {
+            m_mouseScrollFactor = std::clamp(obj.value("float").toDouble(1.0), 0.2, 3.0);
+            emit inputChanged();
+        }
+    });
+    queryOption("input:natural_scroll", [this](const QJsonObject &obj) {
+        if (obj.contains("bool")) {
+            m_mouseNaturalScroll = obj.value("bool").toBool();
+            emit inputChanged();
+        }
+    });
+    queryOption("input:left_handed", [this](const QJsonObject &obj) {
+        if (obj.contains("bool")) {
+            m_mouseLeftHanded = obj.value("bool").toBool();
+            emit inputChanged();
+        }
+    });
+    queryOption("input:touchpad:scroll_factor", [this](const QJsonObject &obj) {
+        if (obj.contains("float")) {
+            m_touchpadScrollFactor = std::clamp(obj.value("float").toDouble(0.4), 0.1, 2.0);
+            emit inputChanged();
+        }
+    });
+    queryOption("input:touchpad:natural_scroll", [this](const QJsonObject &obj) {
+        if (obj.contains("bool")) {
+            m_touchpadNaturalScroll = obj.value("bool").toBool();
+            emit inputChanged();
+        }
+    });
+    queryOption("input:touchpad:tap-to-click", [this](const QJsonObject &obj) {
+        if (obj.contains("bool")) {
+            m_touchpadTapToClick = obj.value("bool").toBool(true);
+            emit inputChanged();
+        }
+    });
+    queryOption("input:touchpad:disable_while_typing", [this](const QJsonObject &obj) {
+        if (obj.contains("bool")) {
+            m_touchpadDisableWhileTyping = obj.value("bool").toBool(true);
+            emit inputChanged();
+        }
+    });
+}
+
+void Backend::saveInputLuaOverride() {
+    if (m_paths.togglesDir.isEmpty())
+        return;
+    const QString luaPath = m_paths.togglesDir + "/hypr/settings-input.lua";
+    QDir().mkpath(QFileInfo(luaPath).absolutePath());
+
+    const QString profile = (m_accelProfile == "flat") ? QStringLiteral("flat") : QStringLiteral("adaptive");
+    const QString lua = QStringLiteral(
+        "-- Managed by Omarchy Settings (mouse & touchpad preferences).\n"
+        "hl.config({\n"
+        "  input = {\n"
+        "    sensitivity = %1,\n"
+        "    accel_profile = \"%2\",\n"
+        "    scroll_factor = %3,\n"
+        "    natural_scroll = %4,\n"
+        "    left_handed = %5,\n"
+        "    touchpad = {\n"
+        "      scroll_factor = %6,\n"
+        "      natural_scroll = %7,\n"
+        "      [\"tap-to-click\"] = %8,\n"
+        "      disable_while_typing = %9,\n"
+        "    },\n"
+        "  },\n"
+        "})\n")
+                            .arg(QString::number(m_pointerSensitivity, 'f', 2), profile,
+                                 QString::number(m_mouseScrollFactor, 'f', 2),
+                                 m_mouseNaturalScroll ? "true" : "false", m_mouseLeftHanded ? "true" : "false",
+                                 QString::number(m_touchpadScrollFactor, 'f', 2),
+                                 m_touchpadNaturalScroll ? "true" : "false",
+                                 m_touchpadTapToClick ? "true" : "false",
+                                 m_touchpadDisableWhileTyping ? "true" : "false");
+
+    QSaveFile out(luaPath);
+    out.setDirectWriteFallback(false);
+    if (!out.open(QIODevice::WriteOnly)) {
+        setStatus("actionFailed", out.errorString(), true);
+        return;
+    }
+    out.write(lua.toUtf8());
+    if (!out.commit())
+        setStatus("actionFailed", out.errorString(), true);
+}
+
+void Backend::applyHyprInputOption(const QString &option, const QString &value) {
+    saveInputLuaOverride();
+    runAction("hyprctl", {"keyword", option, value}, "", "");
 }
 
 void Backend::refreshLanguage() {
@@ -2116,6 +2228,90 @@ void Backend::setKeyboardTopRow(const QString &mode) {
     m_keyboardTopRow = mode;
     emit inputChanged();
     runAction("omarchy", {"device", "keyboard", "toprow", mode}, "saved", "input");
+}
+
+void Backend::setPointerSensitivity(double sensitivity) {
+    m_pointerSensitivity = std::clamp(std::round(sensitivity * 20.0) / 20.0, -1.0, 1.0);
+    emit inputChanged();
+    applyHyprInputOption("input:sensitivity", QString::number(m_pointerSensitivity, 'f', 2));
+}
+
+void Backend::setAccelProfile(const QString &profile) {
+    const QString clean = (profile == "flat") ? QStringLiteral("flat") : QStringLiteral("adaptive");
+    m_accelProfile = clean;
+    emit inputChanged();
+    applyHyprInputOption("input:accel_profile", clean);
+}
+
+void Backend::setMouseScrollFactor(double factor) {
+    m_mouseScrollFactor = std::clamp(std::round(factor * 10.0) / 10.0, 0.2, 3.0);
+    emit inputChanged();
+    applyHyprInputOption("input:scroll_factor", QString::number(m_mouseScrollFactor, 'f', 2));
+}
+
+void Backend::setMouseNaturalScroll(bool enabled) {
+    m_mouseNaturalScroll = enabled;
+    emit inputChanged();
+    applyHyprInputOption("input:natural_scroll", enabled ? "true" : "false");
+}
+
+void Backend::setMouseLeftHanded(bool enabled) {
+    m_mouseLeftHanded = enabled;
+    emit inputChanged();
+    applyHyprInputOption("input:left_handed", enabled ? "true" : "false");
+}
+
+void Backend::setTouchpadScrollFactor(double factor) {
+    m_touchpadScrollFactor = std::clamp(std::round(factor * 10.0) / 10.0, 0.1, 2.0);
+    emit inputChanged();
+    applyHyprInputOption("input:touchpad:scroll_factor", QString::number(m_touchpadScrollFactor, 'f', 2));
+}
+
+void Backend::setTouchpadNaturalScroll(bool enabled) {
+    m_touchpadNaturalScroll = enabled;
+    emit inputChanged();
+    applyHyprInputOption("input:touchpad:natural_scroll", enabled ? "true" : "false");
+}
+
+void Backend::setTouchpadTapToClick(bool enabled) {
+    m_touchpadTapToClick = enabled;
+    emit inputChanged();
+    applyHyprInputOption("input:touchpad:tap-to-click", enabled ? "true" : "false");
+}
+
+void Backend::setTouchpadDisableWhileTyping(bool enabled) {
+    m_touchpadDisableWhileTyping = enabled;
+    emit inputChanged();
+    applyHyprInputOption("input:touchpad:disable_while_typing", enabled ? "true" : "false");
+}
+
+void Backend::resetPointerSettings() {
+    m_pointerSensitivity = 0.0;
+    m_accelProfile = "adaptive";
+    m_mouseScrollFactor = 1.0;
+    m_mouseNaturalScroll = false;
+    m_mouseLeftHanded = false;
+    m_touchpadScrollFactor = 0.4;
+    m_touchpadNaturalScroll = false;
+    m_touchpadTapToClick = true;
+    m_touchpadDisableWhileTyping = true;
+    emit inputChanged();
+
+    if (!m_paths.togglesDir.isEmpty())
+        QFile::remove(m_paths.togglesDir + "/hypr/settings-input.lua");
+
+    QList<CommandStep> steps = {
+        {"hyprctl", {"keyword", "input:sensitivity", "0.00"}, false},
+        {"hyprctl", {"keyword", "input:accel_profile", "adaptive"}, false},
+        {"hyprctl", {"keyword", "input:scroll_factor", "1.00"}, false},
+        {"hyprctl", {"keyword", "input:natural_scroll", "false"}, false},
+        {"hyprctl", {"keyword", "input:left_handed", "false"}, false},
+        {"hyprctl", {"keyword", "input:touchpad:scroll_factor", "0.40"}, false},
+        {"hyprctl", {"keyword", "input:touchpad:natural_scroll", "false"}, false},
+        {"hyprctl", {"keyword", "input:touchpad:tap-to-click", "true"}, false},
+        {"hyprctl", {"keyword", "input:touchpad:disable_while_typing", "true"}, false},
+    };
+    runSequence(steps, "saved", "input");
 }
 
 void Backend::setLanguage(const QString &code) {

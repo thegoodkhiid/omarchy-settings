@@ -109,6 +109,15 @@ class Backend : public QObject {
     Q_PROPERTY(bool touchpadEnabled READ touchpadEnabled NOTIFY inputChanged)
     Q_PROPERTY(bool touchscreenEnabled READ touchscreenEnabled NOTIFY inputChanged)
     Q_PROPERTY(QString keyboardTopRow READ keyboardTopRow NOTIFY inputChanged)
+    Q_PROPERTY(double pointerSensitivity READ pointerSensitivity NOTIFY inputChanged)
+    Q_PROPERTY(QString accelProfile READ accelProfile NOTIFY inputChanged)
+    Q_PROPERTY(double mouseScrollFactor READ mouseScrollFactor NOTIFY inputChanged)
+    Q_PROPERTY(bool mouseNaturalScroll READ mouseNaturalScroll NOTIFY inputChanged)
+    Q_PROPERTY(bool mouseLeftHanded READ mouseLeftHanded NOTIFY inputChanged)
+    Q_PROPERTY(double touchpadScrollFactor READ touchpadScrollFactor NOTIFY inputChanged)
+    Q_PROPERTY(bool touchpadNaturalScroll READ touchpadNaturalScroll NOTIFY inputChanged)
+    Q_PROPERTY(bool touchpadTapToClick READ touchpadTapToClick NOTIFY inputChanged)
+    Q_PROPERTY(bool touchpadDisableWhileTyping READ touchpadDisableWhileTyping NOTIFY inputChanged)
 
     // Language & Region
     Q_PROPERTY(QString currentLanguage READ currentLanguage NOTIFY languageChanged)
@@ -265,6 +274,15 @@ public:
     bool touchpadEnabled() const { return m_touchpadEnabled; }
     bool touchscreenEnabled() const { return m_touchscreenEnabled; }
     QString keyboardTopRow() const { return m_keyboardTopRow; }
+    double pointerSensitivity() const { return m_pointerSensitivity; }
+    QString accelProfile() const { return m_accelProfile; }
+    double mouseScrollFactor() const { return m_mouseScrollFactor; }
+    bool mouseNaturalScroll() const { return m_mouseNaturalScroll; }
+    bool mouseLeftHanded() const { return m_mouseLeftHanded; }
+    double touchpadScrollFactor() const { return m_touchpadScrollFactor; }
+    bool touchpadNaturalScroll() const { return m_touchpadNaturalScroll; }
+    bool touchpadTapToClick() const { return m_touchpadTapToClick; }
+    bool touchpadDisableWhileTyping() const { return m_touchpadDisableWhileTyping; }
 
     QString currentLanguage() const { return m_currentLanguage; }
     QVariantList availableLanguages() const { return m_availableLanguages; }
@@ -385,6 +403,16 @@ public:
     Q_INVOKABLE void setTouchpadEnabled(bool enabled);
     Q_INVOKABLE void setTouchscreenEnabled(bool enabled);
     Q_INVOKABLE void setKeyboardTopRow(const QString &mode);
+    Q_INVOKABLE void setPointerSensitivity(double sensitivity);
+    Q_INVOKABLE void setAccelProfile(const QString &profile);
+    Q_INVOKABLE void setMouseScrollFactor(double factor);
+    Q_INVOKABLE void setMouseNaturalScroll(bool enabled);
+    Q_INVOKABLE void setMouseLeftHanded(bool enabled);
+    Q_INVOKABLE void setTouchpadScrollFactor(double factor);
+    Q_INVOKABLE void setTouchpadNaturalScroll(bool enabled);
+    Q_INVOKABLE void setTouchpadTapToClick(bool enabled);
+    Q_INVOKABLE void setTouchpadDisableWhileTyping(bool enabled);
+    Q_INVOKABLE void resetPointerSettings();
 
     // Language & Region
     Q_INVOKABLE void setLanguage(const QString &code);
@@ -481,6 +509,8 @@ private:
     void refreshNotifications();
     void refreshPower();
     void refreshInput();
+    void saveInputLuaOverride();
+    void applyHyprInputOption(const QString &option, const QString &value);
     void refreshLanguage();
     void refreshDefaults();
     void refreshApps();
@@ -598,6 +628,15 @@ private:
     bool m_touchpadEnabled = true;
     bool m_touchscreenEnabled = true;
     QString m_keyboardTopRow = "unsupported";
+    double m_pointerSensitivity = 0.0;
+    QString m_accelProfile = "adaptive";
+    double m_mouseScrollFactor = 1.0;
+    bool m_mouseNaturalScroll = false;
+    bool m_mouseLeftHanded = false;
+    double m_touchpadScrollFactor = 0.4;
+    bool m_touchpadNaturalScroll = false;
+    bool m_touchpadTapToClick = true;
+    bool m_touchpadDisableWhileTyping = true;
 
     // Language & Region
     QString m_currentLanguage = "en";

@@ -311,6 +311,15 @@ void seedFakeSystem(FakeSystemRunner &runner, const Backend::Paths &paths) {
     runner.stub("powerprofilesctl", {"list"}, "* balanced:\n  performance:\n  power-saver:\n");
     runner.stub("omarchy", {"toggle", "idle", "status"}, R"({"enabled":false})");
     runner.stub("omarchy", {"device", "keyboard", "toprow"}, "mediakeys\n");
+    runner.stub("hyprctl", {"-j", "getoption", "input:sensitivity"}, R"({"float":0.25})");
+    runner.stub("hyprctl", {"-j", "getoption", "input:accel_profile"}, R"({"str":"flat"})");
+    runner.stub("hyprctl", {"-j", "getoption", "input:scroll_factor"}, R"({"float":1.4})");
+    runner.stub("hyprctl", {"-j", "getoption", "input:natural_scroll"}, R"({"bool":false})");
+    runner.stub("hyprctl", {"-j", "getoption", "input:left_handed"}, R"({"bool":false})");
+    runner.stub("hyprctl", {"-j", "getoption", "input:touchpad:scroll_factor"}, R"({"float":0.6})");
+    runner.stub("hyprctl", {"-j", "getoption", "input:touchpad:natural_scroll"}, R"({"bool":true})");
+    runner.stub("hyprctl", {"-j", "getoption", "input:touchpad:tap-to-click"}, R"({"bool":true})");
+    runner.stub("hyprctl", {"-j", "getoption", "input:touchpad:disable_while_typing"}, R"({"bool":false})");
 
     runner.stub("omarchy", {"language"}, "en\n");
     runner.stub("omarchy", {"language", "list"}, "English\ten\tEnglish\nDansk\tda\tDanish\n");
@@ -677,6 +686,62 @@ private slots:
         backend.launchSecuritySetup("fingerprint");
         QVERIFY(runner.detachedCalls.contains(
             "omarchy-launch-floating-terminal-with-presentation omarchy-setup-security-fingerprint"));
+    }
+
+    void mouseAndTouchpadSettingsPersistAndApplyLive() {
+        QTemporaryDir dir;
+        FakeSystemRunner runner;
+        const Backend::Paths paths = tempPaths(dir);
+        seedFakeSystem(runner, paths);
+
+        Backend backend(&runner, paths, false);
+        backend.refreshAll();
+
+        QCOMPARE(backend.pointerSensitivity(), 0.25);
+        QCOMPARE(backend.accelProfile(), QString("flat"));
+        QCOMPARE(backend.mouseScrollFactor(), 1.4);
+        QCOMPARE(backend.touchpadScrollFactor(), 0.6);
+        QCOMPARE(backend.touchpadNaturalScroll(), true);
+        QCOMPARE(backend.touchpadDisableWhileTyping(), false);
+
+        runner.calls.clear();
+        backend.setPointerSensitivity(0.5);
+        QVERIFY(runner.calls.contains("hyprctl keyword input:sensitivity 0.50"));
+
+        backend.setAccelProfile("adaptive");
+        QVERIFY(runner.calls.contains("hyprctl keyword input:accel_profile adaptive"));
+
+        backend.setMouseScrollFactor(1.8);
+        QVERIFY(runner.calls.contains("hyprctl keyword input:scroll_factor 1.80"));
+
+        backend.setTouchpadScrollFactor(0.9);
+        QVERIFY(runner.calls.contains("hyprctl keyword input:touchpad:scroll_factor 0.90"));
+
+        backend.setTouchpadTapToClick(false);
+        QVERIFY(runner.calls.contains("hyprctl keyword input:touchpad:tap-to-click false"));
+
+        // Persisted Lua toggle file survives Hyprland reloads without touching input.lua.
+        const QString luaPath = paths.togglesDir + "/hypr/settings-input.lua";
+        QFile f(luaPath);
+        QVERIFY(f.open(QIODevice::ReadOnly));
+        const QString lua = QString::fromUtf8(f.readAll());
+        QVERIFY(lua.contains("sensitivity = 0.50"));
+        QVERIFY(lua.contains("accel_profile = \"adaptive\""));
+        QVERIFY(lua.contains("scroll_factor = 1.80"));
+        QVERIFY(lua.contains("scroll_factor = 0.90"));
+        QVERIFY(lua.contains("[\"tap-to-click\"] = false"));
+
+        // Reset restores defaults and removes the managed override file.
+        runner.stub("hyprctl", {"-j", "getoption", "input:sensitivity"}, R"({"float":0.0})");
+        runner.stub("hyprctl", {"-j", "getoption", "input:scroll_factor"}, R"({"float":1.0})");
+        runner.stub("hyprctl", {"-j", "getoption", "input:touchpad:scroll_factor"}, R"({"float":0.4})");
+        runner.calls.clear();
+        backend.resetPointerSettings();
+        QVERIFY(!QFileInfo::exists(luaPath));
+        QCOMPARE(backend.pointerSensitivity(), 0.0);
+        QCOMPARE(backend.mouseScrollFactor(), 1.0);
+        QCOMPARE(backend.touchpadScrollFactor(), 0.4);
+        QVERIFY(runner.calls.contains("hyprctl keyword input:sensitivity 0.00"));
     }
 
     void backendRefreshesAllDomainsFromRunnerAndFiles() {

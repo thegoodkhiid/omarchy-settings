@@ -12,7 +12,7 @@ A modern, keyboard-first desktop settings application for [Omarchy](https://omar
 - **Desktop & Shell** — Toggle status bar visibility, move the bar and dock, configure dock auto-hide and bar surface style, toggle Fullscreen Desktop, and restart the shell.
 - **Notifications & Focus** — Toggle Do Not Disturb, idle screensaver, and crash capture notifications.
 - **Power & Battery** — Inspect live battery and AC state, switch power profiles (`Power Saver` / `Balanced` / `Performance`), toggle Stay Awake and suspend, and edit idle screensaver & lock timers atomically.
-- **Input & Devices** — Toggle touchpad and touchscreen, switch top-row keyboard keys, and restart trackpad or audio stacks.
+- **Input & Devices** — Adjust pointer speed/sensitivity, pointer acceleration (`Adaptive` / `Flat`), mouse & touchpad scroll speed, natural scrolling, left-handed mouse, tap-to-click, disable-while-typing, touchpad/touchscreen toggles, top-row keyboard keys, and trackpad/audio recovery restarts.
 - **Language & Region** — Switch Omarchy's display language live, reset regional formats, and view time zone and NTP sync status.
 - **Apps & Plugins** — Pick default browser, terminal, editor, dictation backend, and coding agent; browse, launch, and remove installed applications; and enable, install from Git, update, clone, reload, or remove Omarchy shell plugins.
 - **Users & Accounts** — Manage your user profile picture (`~/.face`, via `xdg-desktop-portal`), display name, login password, fingerprint / FIDO2 / disk encryption security setup, and system user accounts.
