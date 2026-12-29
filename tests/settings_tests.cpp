@@ -4,6 +4,8 @@
 #include <QJsonObject>
 #include <QLocalServer>
 #include <QLocalSocket>
+#include <QTcpServer>
+#include <QTcpSocket>
 #include <QQmlApplicationEngine>
 #include <QQmlContext>
 #include <QQuickItem>
@@ -16,6 +18,8 @@
 #include "avatarprovider.h"
 #include "backend.h"
 #include "filepicker.h"
+#include "qrprovider.h"
+#include "speedtest.h"
 #include "systemrunner.h"
 #include "theme.h"
 #include "translator.h"
@@ -784,7 +788,7 @@ private slots:
         QVERIFY(lua.contains("accel_profile = \"adaptive\""));
         QVERIFY(lua.contains("scroll_factor = 1.80"));
         QVERIFY(lua.contains("scroll_factor = 0.90"));
-        QVERIFY(lua.contains("[\"tap-to-click\"] = false"));
+        QVERIFY(lua.contains("tap_to_click = false"));
 
         // Reset restores defaults and removes the managed override file.
         runner.stub("hyprctl", {"-j", "getoption", "input:sensitivity"}, R"({"float":0.0})");
@@ -1003,6 +1007,221 @@ private slots:
         QCOMPARE(backend.statusKey(), QString());
     }
 
+    void speedTestCalculations() {
+        QCOMPARE(SpeedTest::computeMbps(0, 1000), 0.0);
+        QCOMPARE(SpeedTest::computeMbps(1250000, 0), 0.0);
+        // 1,250,000 bytes in 1,000 ms = 10,000,000 bits/s = 10.0 Mbps.
+        QVERIFY(qFuzzyCompare(SpeedTest::computeMbps(1250000, 1000), 10.0));
+
+        QCOMPARE(SpeedTest::computeMedian({}), -1.0);
+        QVERIFY(qFuzzyCompare(SpeedTest::computeMedian({20.0, 10.0, 14.0}), 14.0));
+        QVERIFY(qFuzzyCompare(SpeedTest::computeMedian({20.0, 10.0, 14.0, 18.0}), 16.0));
+
+        QCOMPARE(SpeedTest::computeJitter({}), 0.0);
+        QCOMPARE(SpeedTest::computeJitter({12.0}), 0.0);
+        // |15-10| + |11-15| + |14-11| = 5 + 4 + 3 = 12 / 3 = 4.0
+        QVERIFY(qFuzzyCompare(SpeedTest::computeJitter({10.0, 15.0, 11.0, 14.0}), 4.0));
+
+        QCOMPARE(SpeedTest::formatServerLabel("London", "LHR"), QString("London (LHR)"));
+        QCOMPARE(SpeedTest::formatServerLabel("London", ""), QString("London"));
+        QCOMPARE(SpeedTest::formatServerLabel("", "LHR"), QString("LHR"));
+        QCOMPARE(SpeedTest::formatServerLabel("  ", "  "), QString());
+    }
+
+    void speedTestRunsEndToEndCancelsAndReportsErrors() {
+        // Tiny local HTTP/1.1 mock speed-test server on loopback.
+        QTcpServer server;
+        QVERIFY(server.listen(QHostAddress::LocalHost, 0));
+
+        struct ConnState {
+            QByteArray buffer;
+            int headerEnd = -1;
+            qint64 contentLength = 0;
+            QString method;
+            QString path;
+            bool responded = false;
+        };
+
+        connect(&server, &QTcpServer::newConnection, &server, [&server]() {
+            while (auto *sock = server.nextPendingConnection()) {
+                auto state = std::make_shared<ConnState>();
+                connect(sock, &QTcpSocket::readyRead, sock, [sock, state]() {
+                    state->buffer.append(sock->readAll());
+                    if (state->headerEnd < 0) {
+                        state->headerEnd = state->buffer.indexOf("\r\n\r\n");
+                        if (state->headerEnd < 0)
+                            return;
+                        const QByteArray head = state->buffer.left(state->headerEnd);
+                        const QList<QByteArray> lines = head.split('\n');
+                        if (!lines.isEmpty()) {
+                            const QList<QByteArray> parts = lines.first().trimmed().split(' ');
+                            if (parts.size() >= 2) {
+                                state->method = QString::fromLatin1(parts[0]);
+                                state->path = QString::fromLatin1(parts[1]);
+                            }
+                        }
+                        for (int i = 1; i < lines.size(); ++i) {
+                            const QByteArray l = lines[i].trimmed();
+                            if (l.toLower().startsWith("content-length:"))
+                                state->contentLength = l.mid(15).trimmed().toLongLong();
+                        }
+                    }
+
+                    const qint64 bodyReceived = state->buffer.size() - (state->headerEnd + 4);
+                    if (state->responded || bodyReceived < state->contentLength)
+                        return;
+                    state->responded = true;
+
+                    QByteArray body;
+                    if (state->method == "GET" && state->path.startsWith("/__down")) {
+                        static const QRegularExpression re("bytes=(\\d+)");
+                        const auto match = re.match(state->path);
+                        const int n = match.hasMatch() ? std::min(match.captured(1).toInt(), 256 * 1024) : 0;
+                        body = QByteArray(n, 'x');
+                    }
+                    const QByteArray resp = "HTTP/1.1 200 OK\r\n"
+                                            "Content-Type: application/octet-stream\r\n"
+                                            "city: London\r\n"
+                                            "colo: LHR\r\n"
+                                            "Content-Length: " + QByteArray::number(body.size()) + "\r\n"
+                                            "Connection: close\r\n\r\n" + body;
+                    sock->write(resp);
+                    sock->flush();
+                    sock->disconnectFromHost();
+                });
+                connect(sock, &QTcpSocket::disconnected, sock, &QObject::deleteLater);
+            }
+        });
+
+        QTemporaryDir dir;
+        FakeSystemRunner runner;
+        const Backend::Paths paths = tempPaths(dir);
+        Backend backend(&runner, paths, false);
+
+        SpeedTest::Config cfg;
+        cfg.baseUrl = QStringLiteral("http://127.0.0.1:%1").arg(server.serverPort());
+        cfg.pingSamples = 3;
+        cfg.phaseDurationMs = 300;
+        cfg.warmupMs = 50;
+        cfg.downloadStreams = 2;
+        cfg.uploadStreams = 2;
+        cfg.downloadChunkBytes = 64 * 1024;
+        cfg.uploadChunkBytes = 32 * 1024;
+        cfg.requestTimeoutMs = 5000;
+        backend.setSpeedTestConfig(cfg);
+
+        QCOMPARE(backend.speedTestState(), QString("idle"));
+        backend.startSpeedTest();
+        QVERIFY(backend.speedTestRunning());
+
+        QTRY_COMPARE_WITH_TIMEOUT(backend.speedTestState(), QString("done"), 5000);
+        QCOMPARE(backend.speedTestRunning(), false);
+        QCOMPARE(backend.speedTestProgress(), 1.0);
+        QCOMPARE(backend.speedTestServer(), QString("London (LHR)"));
+        QVERIFY(backend.speedTestPingMs() >= 0.0);
+        QVERIFY(backend.speedTestJitterMs() >= 0.0);
+        QVERIFY(backend.speedTestDownloadMbps() > 0.0);
+        QVERIFY(backend.speedTestUploadMbps() > 0.0);
+        QCOMPARE(backend.speedTestError(), QString());
+
+        // Cancelling mid-test resets cleanly to idle.
+        cfg.phaseDurationMs = 5000;
+        backend.setSpeedTestConfig(cfg);
+        backend.startSpeedTest();
+        QVERIFY(backend.speedTestRunning());
+        backend.cancelSpeedTest();
+        QCOMPARE(backend.speedTestState(), QString("idle"));
+        QCOMPARE(backend.speedTestRunning(), false);
+
+        // Unreachable endpoint reports a clean error state.
+        const quint16 closedPort = server.serverPort();
+        server.close();
+        cfg.baseUrl = QStringLiteral("http://127.0.0.1:%1").arg(closedPort);
+        backend.setSpeedTestConfig(cfg);
+        backend.startSpeedTest();
+        QTRY_COMPARE_WITH_TIMEOUT(backend.speedTestState(), QString("error"), 5000);
+        QVERIFY(!backend.speedTestError().isEmpty());
+    }
+
+    void wifiQrPayloadAndSharing() {
+        QCOMPARE(Backend::escapeWifiQrField(R"(My;Net:1,"A"\B)"), QString(R"(My\;Net\:1\,\"A\"\\B)"));
+        QCOMPARE(Backend::buildWifiQrPayload("HomeWifi", "WPA", "s3cr;et"),
+                 QString(R"(WIFI:T:WPA;S:HomeWifi;P:s3cr\;et;;)"));
+        QCOMPARE(Backend::buildWifiQrPayload("CafeNet", "none", ""),
+                 QString("WIFI:T:nopass;S:CafeNet;;"));
+        QCOMPARE(Backend::buildWifiQrPayload("Secret", "sae", "pass:1", true),
+                 QString(R"(WIFI:T:WPA;S:Secret;P:pass\:1;H:true;;)"));
+        QCOMPARE(Backend::buildWifiQrPayload("", "WPA", "pass"), QString());
+
+        const QVariantMap parsed = Backend::parseWifiShowPassword(
+            "SSID: My Studio\n"
+            "Security: WPA\n"
+            "Password: top secret\n\n"
+            "████████████\n");
+        QCOMPARE(parsed.value("ssid").toString(), QString("My Studio"));
+        QCOMPARE(parsed.value("security").toString(), QString("WPA"));
+        QCOMPARE(parsed.value("password").toString(), QString("top secret"));
+
+        // QR image renders crisp black modules inside a white 4-module quiet zone.
+        QVERIFY(QrImageProvider::renderQrImage("").isNull());
+        const QImage qr = QrImageProvider::renderQrImage("WIFI:T:WPA;S:HomeWifi;P:secret123;;", 256);
+        QVERIFY(!qr.isNull());
+        QCOMPARE(qr.width(), qr.height());
+        QCOMPARE(qr.pixelColor(0, 0), QColor(Qt::white));
+        bool sawBlack = false;
+        for (int y = 0; y < qr.height() && !sawBlack; ++y)
+            for (int x = 0; x < qr.width() && !sawBlack; ++x)
+                if (qr.pixelColor(x, y) == QColor(Qt::black))
+                    sawBlack = true;
+        QVERIFY(sawBlack);
+
+        // Backend::loadWifiShare reads credentials via nmcli and populates QrImageProvider.
+        QTemporaryDir dir;
+        FakeSystemRunner runner;
+        const Backend::Paths paths = tempPaths(dir);
+        seedFakeSystem(runner, paths);
+        runner.stub("nmcli", {"dev", "wifi", "show-password", "ifname", "wlan0"},
+                    "SSID: HomeNet\nSecurity: WPA\nPassword: hunter2\n");
+
+        QrImageProvider qrProvider;
+        Backend backend(&runner, paths, false);
+        backend.setQrProvider(&qrProvider);
+        backend.refreshAll();
+
+        backend.loadWifiShare("wlan0", "HomeNet");
+        QCOMPARE(backend.wifiShareLoading(), false);
+        QCOMPARE(backend.wifiShareError(), QString());
+        QCOMPARE(backend.wifiShareSsid(), QString("HomeNet"));
+        QCOMPARE(backend.wifiShareSecurity(), QString("WPA"));
+        QCOMPARE(backend.wifiSharePassword(), QString("hunter2"));
+        QVERIFY(backend.wifiShareQrUrl().toString().startsWith("image://qr/wifi?v="));
+
+        QSize renderedSize;
+        const QImage served = qrProvider.requestImage("wifi", &renderedSize, QSize(220, 220));
+        QVERIFY(!served.isNull());
+        QVERIFY(renderedSize.width() > 0);
+
+        // Clearing wipes cached credentials and QR payload.
+        backend.clearWifiShare();
+        QCOMPARE(backend.wifiShareSsid(), QString());
+        QCOMPARE(backend.wifiSharePassword(), QString());
+        QVERIFY(backend.wifiShareQrUrl().isEmpty());
+        QVERIFY(qrProvider.requestImage("wifi", &renderedSize, QSize(220, 220)).isNull());
+
+        // Fallback to `nmcli -s -g ... connection show` works when show-password fails.
+        runner.stub("nmcli", {"dev", "wifi", "show-password", "ifname", "wlan0"}, "", 1, "not supported");
+        runner.stub("nmcli",
+                    {"-s", "-g",
+                     "802-11-wireless.ssid,802-11-wireless-security.key-mgmt,802-11-wireless-security.psk,802-11-wireless.hidden",
+                     "connection", "show", "HomeNet"},
+                    "HomeNet\nwpa-psk\nfallbackpass\nyes\n");
+        backend.loadWifiShare("wlan0", "HomeNet");
+        QCOMPARE(backend.wifiShareError(), QString());
+        QCOMPARE(backend.wifiShareSsid(), QString("HomeNet"));
+        QCOMPARE(backend.wifiSharePassword(), QString("fallbackpass"));
+        QVERIFY(!qrProvider.requestImage("wifi", &renderedSize, QSize(220, 220)).isNull());
+    }
+
     void backendWritesIdleTimersAtomicallyPreservingOtherShellConfig() {
         QTemporaryDir dir;
         FakeSystemRunner runner;
@@ -1211,6 +1430,9 @@ private slots:
         auto *avatarProvider = new AvatarImageProvider();
         backend.setAvatarProvider(avatarProvider);
         engine.addImageProvider(QStringLiteral("avatar"), avatarProvider);
+        auto *qrProvider = new QrImageProvider();
+        backend.setQrProvider(qrProvider);
+        engine.addImageProvider(QStringLiteral("qr"), qrProvider);
         QStringList warnings;
         connect(&engine, &QQmlEngine::warnings, this, [&](const QList<QQmlError> &errors) {
             for (const auto &error : errors)
@@ -1230,6 +1452,7 @@ private slots:
         auto *pageTitle = item(window->contentItem(), "pageTitle");
         QVERIFY(pageTitle);
         QCOMPARE(pageTitle->property("text").toString(), QString("Wi-Fi & Network"));
+        QVERIFY(item(window->contentItem(), "speedTestButton"));
 
         // Down moves to Bluetooth, Up returns to Wi-Fi & Network.
         QTest::keyClick(window, Qt::Key_Down);
@@ -1249,6 +1472,20 @@ private slots:
         // Escape clears search and restores full navigation.
         QTest::keyClick(window, Qt::Key_Escape);
         QCOMPARE(search->property("text").toString(), QString());
+
+        // Search finds Speed Test and QR sharing under Wi-Fi & Network.
+        QTest::keyClick(window, '/');
+        for (const char ch : QByteArray("speed"))
+            QTest::keyClick(window, ch);
+        QCOMPARE(pageTitle->property("text").toString(), QString("Wi-Fi & Network"));
+        QTest::keyClick(window, Qt::Key_Escape);
+
+        QTest::keyClick(window, '/');
+        for (const char ch : QByteArray("qr"))
+            QTest::keyClick(window, ch);
+        QCOMPARE(pageTitle->property("text").toString(), QString("Wi-Fi & Network"));
+        QTest::keyClick(window, Qt::Key_Escape);
+        QVERIFY(window->findChild<QObject *>("wifiShareDialog"));
 
         // Search finds Plugins under Apps & Plugins and Password under Users & Accounts.
         QTest::keyClick(window, '/');

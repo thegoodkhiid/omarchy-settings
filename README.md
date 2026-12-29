@@ -1,10 +1,12 @@
-# Settings
+# Omarchy Settings
+
+![Omarchy Settings screenshot](docs/screenshot.png)
 
 A modern, keyboard-first desktop settings application for [Omarchy](https://omarchy.org/), built with C++ and Qt Quick. It follows your active Omarchy theme (light or dark), Hyprland window corner rounding, and display language live.
 
 ## Features
 
-- **Wi-Fi & Network** — Toggle Wi-Fi, inspect active interfaces, scan and connect to wireless networks (with password dialog), switch DNS presets (Automatic / Cloudflare / Google), pin Wi-Fi bands, and restart Wi-Fi.
+- **Wi-Fi & Network** — Toggle Wi-Fi, inspect active interfaces, scan and connect to wireless networks (with password dialog), **run a built-in Internet Speed Test** (download, upload, ping & jitter), **share your Wi-Fi via a scannable QR code** (with masked password reveal & copy), switch DNS presets (Automatic / Cloudflare / Google), pin Wi-Fi bands, and restart Wi-Fi.
 - **Bluetooth** — Toggle Bluetooth power and discoverability, connect or disconnect paired devices, and restart BlueZ.
 - **Sound** — Adjust output and microphone volume, mute/unmute, switch active PipeWire output and input devices.
 - **Display** — View connected displays with Primary/Secondary identifiers, switch display modes (`Single`, `Duplicate`, `Extend`, `Second Only`), pick per-monitor resolution & refresh rate, configure Variable Refresh Rate (VRR), adjust screen brightness, toggle Night Light, scale desktop text size (9–20 px), and set per-monitor scaling and rotation.
@@ -33,7 +35,11 @@ A modern, keyboard-first desktop settings application for [Omarchy](https://omar
 
 ## Build & Install
 
+Requires `base-devel`, `cmake`, `pkgconf`, `qrencode`, `qt6-base`, `qt6-declarative`, `qt6-svg`, and `qt6-wayland` (most are preinstalled on Omarchy):
+
 ```bash
+git clone https://github.com/thegoodkhiid/omarchy-settings.git
+cd omarchy-settings
 ./bin/build
 ./bin/test
 cmake --install build --prefix ~/.local

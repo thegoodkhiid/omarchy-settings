@@ -10,6 +10,8 @@ if(NOT CMAKE_BUILD_TYPE)
 endif()
 
 find_package(Qt6 REQUIRED COMPONENTS Core Gui Network Qml Quick QuickControls2 DBus Test)
+find_package(PkgConfig REQUIRED)
+pkg_check_modules(QRENCODE REQUIRED IMPORTED_TARGET libqrencode)
 
 # Everything but main.cpp, shared by the app and the tests, so each source
 # compiles once and a new file in src/ needs no line here.
@@ -18,7 +20,7 @@ list(REMOVE_ITEM settings_sources ${CMAKE_SOURCE_DIR}/src/main.cpp)
 add_library(settings_core STATIC ${settings_sources})
 target_include_directories(settings_core PUBLIC src)
 target_link_libraries(settings_core PUBLIC
-  Qt6::Core Qt6::Gui Qt6::Network Qt6::Qml Qt6::Quick Qt6::QuickControls2 Qt6::DBus)
+  Qt6::Core Qt6::Gui Qt6::Network Qt6::Qml Qt6::Quick Qt6::QuickControls2 Qt6::DBus PkgConfig::QRENCODE)
 target_compile_options(settings_core PUBLIC -Wall -Wextra)
 
 add_executable(settings src/main.cpp src/resources.qrc)

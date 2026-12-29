@@ -118,6 +118,7 @@ Backend::Backend(SystemRunner *runner, const Paths &paths, bool autoRefresh, QOb
     m_statusTimer.setSingleShot(true);
     m_statusTimer.setInterval(4500);
     connect(&m_statusTimer, &QTimer::timeout, this, &Backend::dismissStatus);
+    connect(&m_speedTest, &SpeedTest::changed, this, &Backend::speedTestChanged);
 
     initWatchers();
 
@@ -135,6 +136,10 @@ void Backend::setAvatarProvider(AvatarImageProvider *provider) {
     }
     if (m_hasUserAvatar && !m_userName.isEmpty())
         m_avatarProvider->setAvatarPath(m_userName, m_paths.userFaceFile);
+}
+
+void Backend::setQrProvider(QrImageProvider *provider) {
+    m_qrProvider = provider;
 }
 
 void Backend::initWatchers() {
@@ -390,6 +395,58 @@ QVariantList Backend::parseNetworkDevices(const QString &output) {
         list << item;
     }
     return list;
+}
+
+QVariantMap Backend::parseWifiShowPassword(const QString &output) {
+    QVariantMap result;
+    for (QString line : output.split('\n')) {
+        if (line.endsWith('\r'))
+            line.chop(1);
+        const QString trimmed = line.trimmed();
+        if (trimmed.isEmpty())
+            break;
+        if (!result.contains("ssid") && line.startsWith("SSID:")) {
+            result["ssid"] = line.startsWith("SSID: ") ? line.mid(6) : line.mid(5).trimmed();
+        } else if (!result.contains("security") && line.startsWith("Security:")) {
+            result["security"] = line.mid(9).trimmed();
+        } else if (!result.contains("password") && line.startsWith("Password:")) {
+            result["password"] = line.startsWith("Password: ") ? line.mid(10) : line.mid(9).trimmed();
+        }
+    }
+    return result;
+}
+
+QString Backend::escapeWifiQrField(const QString &value) {
+    QString out;
+    out.reserve(value.size() + 8);
+    for (const QChar c : value) {
+        if (c == '\\' || c == ';' || c == ',' || c == '"' || c == ':')
+            out.append('\\');
+        out.append(c);
+    }
+    return out;
+}
+
+QString Backend::buildWifiQrPayload(const QString &ssid, const QString &security, const QString &password, bool hidden) {
+    if (ssid.isEmpty())
+        return {};
+    const QString secLower = security.trimmed().toLower();
+    QString qrType;
+    if (password.isEmpty() || secLower.isEmpty() || secLower == "none" || secLower == "open" || secLower == "nopass") {
+        qrType = QStringLiteral("nopass");
+    } else if (secLower.contains("wep")) {
+        qrType = QStringLiteral("WEP");
+    } else {
+        qrType = QStringLiteral("WPA");
+    }
+
+    QString payload = QStringLiteral("WIFI:T:%1;S:%2;").arg(qrType, escapeWifiQrField(ssid));
+    if (qrType != "nopass")
+        payload += QStringLiteral("P:%1;").arg(escapeWifiQrField(password));
+    if (hidden)
+        payload += QStringLiteral("H:true;");
+    payload += QLatin1Char(';');
+    return payload;
 }
 
 QVariantList Backend::parseWifiList(const QString &output) {
@@ -1701,7 +1758,7 @@ void Backend::saveInputLuaOverride() {
         "    touchpad = {\n"
         "      scroll_factor = %10,\n"
         "      natural_scroll = %11,\n"
-        "      [\"tap-to-click\"] = %12,\n"
+        "      tap_to_click = %12,\n"
         "      disable_while_typing = %13,\n"
         "    },\n"
         "  },\n"
@@ -2240,6 +2297,130 @@ void Backend::setWifiBand(const QString &band) {
 
 void Backend::restartService(const QString &service) {
     runAction("omarchy", {"restart", service}, "restarted", "");
+}
+
+void Backend::startSpeedTest() {
+    m_speedTest.start();
+}
+
+void Backend::cancelSpeedTest() {
+    m_speedTest.cancel();
+}
+
+void Backend::loadWifiShare(const QString &device, const QString &ssid) {
+    m_wifiShareLoading = true;
+    m_wifiShareSsid = ssid;
+    m_wifiShareSecurity.clear();
+    m_wifiSharePassword.clear();
+    m_wifiShareQrUrl = QUrl();
+    m_wifiShareError.clear();
+    if (m_qrProvider)
+        m_qrProvider->clear();
+    emit wifiShareChanged();
+
+    QString targetDev = device.trimmed();
+    QString targetConn = ssid.trimmed();
+    if (targetDev.isEmpty()) {
+        for (const QVariant &v : m_networkDevices) {
+            const QVariantMap m = v.toMap();
+            if (m["type"].toString() == "wifi" && m["state"].toString() == "connected") {
+                targetDev = m["device"].toString();
+                if (targetConn.isEmpty())
+                    targetConn = m["connection"].toString();
+                break;
+            }
+        }
+    }
+
+    auto applyShare = [this](const QString &resolvedSsid, const QString &sec, const QString &pass, bool hidden) {
+        m_wifiShareLoading = false;
+        if (resolvedSsid.isEmpty()) {
+            m_wifiShareError = QStringLiteral("No active Wi-Fi connection found");
+            emit wifiShareChanged();
+            return;
+        }
+        m_wifiShareSsid = resolvedSsid;
+        m_wifiSharePassword = pass;
+        const QString secLower = sec.trimmed().toLower();
+        if (pass.isEmpty() || secLower.isEmpty() || secLower == "none" || secLower == "open" || secLower == "nopass")
+            m_wifiShareSecurity = QStringLiteral("Open");
+        else if (secLower.contains("wep"))
+            m_wifiShareSecurity = QStringLiteral("WEP");
+        else
+            m_wifiShareSecurity = QStringLiteral("WPA");
+
+        const QString payload = buildWifiQrPayload(m_wifiShareSsid, sec, m_wifiSharePassword, hidden);
+        if (m_qrProvider)
+            m_qrProvider->setPayload(payload);
+        ++m_wifiShareRevision;
+        m_wifiShareQrUrl = QUrl(QStringLiteral("image://qr/wifi?v=%1").arg(m_wifiShareRevision));
+        m_wifiShareError.clear();
+        emit wifiShareChanged();
+    };
+
+    QStringList args{"dev", "wifi", "show-password"};
+    if (!targetDev.isEmpty())
+        args << "ifname" << targetDev;
+
+    runQuery("nmcli", args, [this, targetConn, applyShare](const SystemRunner::Result &res) {
+        if (res.ok()) {
+            const QVariantMap parsed = parseWifiShowPassword(res.stdoutText);
+            const QString parsedSsid = parsed.value("ssid").toString();
+            if (!parsedSsid.isEmpty()) {
+                applyShare(parsedSsid, parsed.value("security").toString(), parsed.value("password").toString(), false);
+                return;
+            }
+        }
+
+        if (!targetConn.isEmpty()) {
+            runQuery("nmcli",
+                     {"-s", "-g",
+                      "802-11-wireless.ssid,802-11-wireless-security.key-mgmt,802-11-wireless-security.psk,802-11-wireless.hidden",
+                      "connection", "show", targetConn},
+                     [this, applyShare](const SystemRunner::Result &fallbackRes) {
+                         if (!fallbackRes.ok()) {
+                             m_wifiShareLoading = false;
+                             const QString detail = firstNonEmptyLine(fallbackRes.stderrText);
+                             m_wifiShareError = detail.isEmpty() ? QStringLiteral("Unable to read Wi-Fi credentials") : detail;
+                             emit wifiShareChanged();
+                             return;
+                         }
+                         const QStringList lines = fallbackRes.stdoutText.split('\n');
+                         const QString s = lines.value(0).trimmed();
+                         const QString km = lines.value(1).trimmed();
+                         const QString psk = lines.value(2).trimmed();
+                         const bool hidden = lines.value(3).trimmed().compare("yes", Qt::CaseInsensitive) == 0;
+                         applyShare(s, km, psk, hidden);
+                     });
+            return;
+        }
+
+        m_wifiShareLoading = false;
+        const QString detail = firstNonEmptyLine(res.stderrText);
+        m_wifiShareError = detail.isEmpty() ? QStringLiteral("Unable to read Wi-Fi credentials") : detail;
+        emit wifiShareChanged();
+    });
+}
+
+void Backend::copyWifiPassword() {
+    if (m_wifiSharePassword.isEmpty())
+        return;
+    if (auto *clipboard = QGuiApplication::clipboard()) {
+        clipboard->setText(m_wifiSharePassword);
+        setStatus("wifiPasswordCopied", "", false);
+    }
+}
+
+void Backend::clearWifiShare() {
+    m_wifiShareLoading = false;
+    m_wifiShareSsid.clear();
+    m_wifiShareSecurity.clear();
+    m_wifiSharePassword.clear();
+    m_wifiShareQrUrl = QUrl();
+    m_wifiShareError.clear();
+    if (m_qrProvider)
+        m_qrProvider->clear();
+    emit wifiShareChanged();
 }
 
 void Backend::setBluetoothPowered(bool enabled) {

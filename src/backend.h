@@ -13,6 +13,8 @@
 
 #include "avatarprovider.h"
 #include "filepicker.h"
+#include "qrprovider.h"
+#include "speedtest.h"
 #include "systemrunner.h"
 
 // Owns all system state and asynchronous actions for the Omarchy Settings app.
@@ -36,6 +38,21 @@ class Backend : public QObject {
     Q_PROPERTY(QVariantList wifiNetworks READ wifiNetworks NOTIFY networkChanged)
     Q_PROPERTY(QString dnsMode READ dnsMode NOTIFY networkChanged)
     Q_PROPERTY(QString wifiBand READ wifiBand NOTIFY networkChanged)
+    Q_PROPERTY(QString speedTestState READ speedTestState NOTIFY speedTestChanged)
+    Q_PROPERTY(bool speedTestRunning READ speedTestRunning NOTIFY speedTestChanged)
+    Q_PROPERTY(double speedTestProgress READ speedTestProgress NOTIFY speedTestChanged)
+    Q_PROPERTY(double speedTestPingMs READ speedTestPingMs NOTIFY speedTestChanged)
+    Q_PROPERTY(double speedTestJitterMs READ speedTestJitterMs NOTIFY speedTestChanged)
+    Q_PROPERTY(double speedTestDownloadMbps READ speedTestDownloadMbps NOTIFY speedTestChanged)
+    Q_PROPERTY(double speedTestUploadMbps READ speedTestUploadMbps NOTIFY speedTestChanged)
+    Q_PROPERTY(QString speedTestServer READ speedTestServer NOTIFY speedTestChanged)
+    Q_PROPERTY(QString speedTestError READ speedTestError NOTIFY speedTestChanged)
+    Q_PROPERTY(bool wifiShareLoading READ wifiShareLoading NOTIFY wifiShareChanged)
+    Q_PROPERTY(QString wifiShareSsid READ wifiShareSsid NOTIFY wifiShareChanged)
+    Q_PROPERTY(QString wifiShareSecurity READ wifiShareSecurity NOTIFY wifiShareChanged)
+    Q_PROPERTY(QString wifiSharePassword READ wifiSharePassword NOTIFY wifiShareChanged)
+    Q_PROPERTY(QUrl wifiShareQrUrl READ wifiShareQrUrl NOTIFY wifiShareChanged)
+    Q_PROPERTY(QString wifiShareError READ wifiShareError NOTIFY wifiShareChanged)
 
     // Bluetooth
     Q_PROPERTY(bool bluetoothAvailable READ bluetoothAvailable NOTIFY bluetoothChanged)
@@ -228,6 +245,7 @@ public:
             FilePicker *filePicker = nullptr);
 
     void setAvatarProvider(AvatarImageProvider *provider);
+    void setQrProvider(QrImageProvider *provider);
 
     // Getters
     bool busy() const { return m_pendingOps > 0; }
@@ -243,6 +261,22 @@ public:
     QVariantList wifiNetworks() const { return m_wifiNetworks; }
     QString dnsMode() const { return m_dnsMode; }
     QString wifiBand() const { return m_wifiBand; }
+    QString speedTestState() const { return m_speedTest.state(); }
+    bool speedTestRunning() const { return m_speedTest.running(); }
+    double speedTestProgress() const { return m_speedTest.progress(); }
+    double speedTestPingMs() const { return m_speedTest.pingMs(); }
+    double speedTestJitterMs() const { return m_speedTest.jitterMs(); }
+    double speedTestDownloadMbps() const { return m_speedTest.downloadMbps(); }
+    double speedTestUploadMbps() const { return m_speedTest.uploadMbps(); }
+    QString speedTestServer() const { return m_speedTest.serverLocation(); }
+    QString speedTestError() const { return m_speedTest.errorString(); }
+    void setSpeedTestConfig(const SpeedTest::Config &config) { m_speedTest.setConfig(config); }
+    bool wifiShareLoading() const { return m_wifiShareLoading; }
+    QString wifiShareSsid() const { return m_wifiShareSsid; }
+    QString wifiShareSecurity() const { return m_wifiShareSecurity; }
+    QString wifiSharePassword() const { return m_wifiSharePassword; }
+    QUrl wifiShareQrUrl() const { return m_wifiShareQrUrl; }
+    QString wifiShareError() const { return m_wifiShareError; }
 
     bool bluetoothAvailable() const { return m_bluetoothAvailable; }
     bool bluetoothPowered() const { return m_bluetoothPowered; }
@@ -406,6 +440,11 @@ public:
     Q_INVOKABLE void setDnsMode(const QString &mode);
     Q_INVOKABLE void setWifiBand(const QString &band);
     Q_INVOKABLE void restartService(const QString &service);
+    Q_INVOKABLE void startSpeedTest();
+    Q_INVOKABLE void cancelSpeedTest();
+    Q_INVOKABLE void loadWifiShare(const QString &device = {}, const QString &ssid = {});
+    Q_INVOKABLE void copyWifiPassword();
+    Q_INVOKABLE void clearWifiShare();
 
     // Bluetooth
     Q_INVOKABLE void setBluetoothPowered(bool enabled);
@@ -553,6 +592,10 @@ public:
     static QStringList splitNmcliLine(const QString &line);
     static QVariantList parseWifiList(const QString &output);
     static QVariantList parseNetworkDevices(const QString &output);
+    static QVariantMap parseWifiShowPassword(const QString &output);
+    static QString escapeWifiQrField(const QString &value);
+    static QString buildWifiQrPayload(const QString &ssid, const QString &security,
+                                      const QString &password, bool hidden = false);
     static QVariantList parseAudioDevices(const QString &jsonOutput, const QString &defaultName, bool skipMonitors);
     static bool parseWpctlVolume(const QString &output, int *percent, bool *muted);
     static QVariantList parseMonitors(const QString &jsonOutput);
@@ -574,6 +617,8 @@ signals:
     void busyChanged();
     void statusChanged();
     void networkChanged();
+    void speedTestChanged();
+    void wifiShareChanged();
     void bluetoothChanged();
     void soundChanged();
     void displayChanged();
@@ -643,6 +688,7 @@ private:
     SystemRunner *m_runner = nullptr;
     FilePicker *m_filePicker = nullptr;
     AvatarImageProvider *m_avatarProvider = nullptr;
+    QrImageProvider *m_qrProvider = nullptr;
     Paths m_paths;
     QFileSystemWatcher m_watcher;
     QTimer m_watchDebounce;
@@ -662,6 +708,14 @@ private:
     QVariantList m_wifiNetworks;
     QString m_dnsMode = "DHCP";
     QString m_wifiBand = "auto";
+    SpeedTest m_speedTest;
+    bool m_wifiShareLoading = false;
+    QString m_wifiShareSsid;
+    QString m_wifiShareSecurity;
+    QString m_wifiSharePassword;
+    QUrl m_wifiShareQrUrl;
+    QString m_wifiShareError;
+    int m_wifiShareRevision = 0;
 
     // Bluetooth
     bool m_bluetoothAvailable = false;

@@ -12,6 +12,7 @@
 
 #include "avatarprovider.h"
 #include "backend.h"
+#include "qrprovider.h"
 #include "theme.h"
 #include "translator.h"
 
@@ -40,6 +41,9 @@ int main(int argc, char *argv[]) {
     auto *avatarProvider = new AvatarImageProvider();
     backend.setAvatarProvider(avatarProvider);
     engine.addImageProvider(QStringLiteral("avatar"), avatarProvider);
+    auto *qrProvider = new QrImageProvider();
+    backend.setQrProvider(qrProvider);
+    engine.addImageProvider(QStringLiteral("qr"), qrProvider);
     QObject::connect(&translator, &Translator::changed, &engine, &QQmlEngine::retranslate);
     engine.rootContext()->setContextProperty("translator", &translator);
     engine.rootContext()->setContextProperty("theme", &theme);
