@@ -1,0 +1,27 @@
+<RCC>
+    <qresource prefix="/">
+        <file alias="Main.qml">Main.qml</file>
+        <file alias="SettingsCard.qml">SettingsCard.qml</file>
+        <file alias="SettingsRow.qml">SettingsRow.qml</file>
+        <file alias="SectionHeader.qml">SectionHeader.qml</file>
+        <file alias="SegmentedBar.qml">SegmentedBar.qml</file>
+        <file alias="AccentButton.qml">AccentButton.qml</file>
+        <file alias="CategoryGlyph.qml">CategoryGlyph.qml</file>
+        <file alias="NetworkPage.qml">NetworkPage.qml</file>
+        <file alias="BluetoothPage.qml">BluetoothPage.qml</file>
+        <file alias="SoundPage.qml">SoundPage.qml</file>
+        <file alias="DisplayPage.qml">DisplayPage.qml</file>
+        <file alias="AppearancePage.qml">AppearancePage.qml</file>
+        <file alias="ShellPage.qml">ShellPage.qml</file>
+        <file alias="NotificationsPage.qml">NotificationsPage.qml</file>
+        <file alias="PowerPage.qml">PowerPage.qml</file>
+        <file alias="InputPage.qml">InputPage.qml</file>
+        <file alias="LanguagePage.qml">LanguagePage.qml</file>
+        <file alias="DefaultsPage.qml">DefaultsPage.qml</file>
+        <file alias="AboutPage.qml">AboutPage.qml</file>
+        <file alias="settings.svg">../share/settings.svg</file>
+        <file alias="i18n/en.json">i18n/en.json</file>
+        <file alias="i18n/da.json">i18n/da.json</file>
+        <file alias="i18n/ar.json">i18n/ar.json</file>
+    </qresource>
+</RCC>

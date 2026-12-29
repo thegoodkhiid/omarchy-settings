@@ -1,0 +1,43 @@
+# Settings
+
+A modern, keyboard-first desktop settings application for [Omarchy](https://omarchy.org/), built with C++ and Qt Quick. It follows your active Omarchy theme (light or dark), Hyprland window corner rounding, and display language live.
+
+## Features
+
+- **Wi-Fi & Network** — Toggle Wi-Fi, inspect active interfaces, scan and connect to wireless networks (with password dialog), switch DNS presets (Automatic / Cloudflare / Google), pin Wi-Fi bands, and restart Wi-Fi.
+- **Bluetooth** — Toggle Bluetooth power and discoverability, connect or disconnect paired devices, and restart BlueZ.
+- **Sound** — Adjust output and microphone volume, mute/unmute, switch active PipeWire output and input devices.
+- **Display** — View connected monitors, adjust screen brightness, toggle Night Light, scale desktop text size (9–20 px), and set per-monitor scaling and rotation.
+- **Appearance** — Switch Omarchy themes live, cycle wallpapers, configure window corners, window transparency, animations, monospace font, and app icon set.
+- **Desktop & Shell** — Toggle status bar visibility, move the bar and dock, configure dock auto-hide and bar surface style, toggle Fullscreen Desktop, and restart the shell.
+- **Notifications & Focus** — Toggle Do Not Disturb, idle screensaver, and crash capture notifications.
+- **Power & Battery** — Inspect live battery and AC state, switch power profiles (`Power Saver` / `Balanced` / `Performance`), toggle Stay Awake and suspend, and edit idle screensaver & lock timers atomically.
+- **Input & Devices** — Toggle touchpad and touchscreen, switch top-row keyboard keys, and restart trackpad or audio stacks.
+- **Language & Region** — Switch Omarchy's display language live, reset regional formats, and view time zone and NTP sync status.
+- **Default Apps** — Pick default browser, terminal, editor, dictation backend, and coding agent.
+- **About** — Device identity, CPU, GPU, memory, storage, kernel, uptime, and confirmed session power actions (Lock, Log Out, Reboot, Shut Down).
+
+## Keyboard Shortcuts
+
+| Key | Action |
+|-----|--------|
+| `Up` / `Down` or `K` / `J` | Switch settings category |
+| `/` or `Ctrl+F` | Search settings |
+| `R` or `Ctrl+R` | Refresh current page |
+| `Escape` | Clear search or close dialog |
+| `?` or `F1` | Show or hide keyboard shortcuts |
+| `Q` or `Ctrl+Q` | Quit |
+
+## Build & Install
+
+```bash
+./bin/build
+./bin/test
+cmake --install build --prefix ~/.local
+```
+
+To remove the local user installation later:
+
+```bash
+xargs rm < build/install_manifest.txt
+```

@@ -1,0 +1,222 @@
+import QtQuick
+import QtQuick.Controls
+import QtQuick.Controls.Material
+import QtQuick.Layouts
+
+ColumnLayout {
+    id: page
+    signal requestSystemAction(string action, string label)
+
+    Layout.fillWidth: true
+    spacing: 12
+
+    function formatUptime(secs) {
+        void translator.language
+        var days = Math.floor(secs / 86400)
+        var hours = Math.floor((secs % 86400) / 3600)
+        var mins = Math.floor((secs % 3600) / 60)
+        if (days > 0)
+            return qsTr("%1 d %2 h %3 m").arg(days).arg(hours).arg(mins)
+        if (hours > 0)
+            return qsTr("%1 h %2 m").arg(hours).arg(mins)
+        return qsTr("%1 m").arg(Math.max(1, mins))
+    }
+
+    // Device hero banner inspired by macOS About This Mac & Windows 11 System About
+    SettingsCard {
+        Item {
+            Layout.fillWidth: true
+            implicitHeight: heroRow.implicitHeight + 36
+
+            RowLayout {
+                id: heroRow
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.top: parent.top
+                anchors.margins: 18
+                spacing: 18
+
+                Rectangle {
+                    Layout.preferredWidth: 58
+                    Layout.preferredHeight: 58
+                    radius: Math.min(14, Math.max(6, theme.radius))
+                    color: theme.accent
+
+                    Label {
+                        anchors.centerIn: parent
+                        text: backend.hostName !== "" ? backend.hostName.charAt(0).toUpperCase() : "O"
+                        font.pixelSize: 26
+                        font.weight: Font.Bold
+                        color: theme.accentForeground
+                    }
+                }
+
+                ColumnLayout {
+                    Layout.fillWidth: true
+                    spacing: 3
+
+                    Label {
+                        Layout.fillWidth: true
+                        text: backend.hostName !== "" ? backend.hostName : qsTr("Omarchy Computer")
+                        font.pixelSize: 20
+                        font.weight: Font.Bold
+                        color: theme.foreground
+                        horizontalAlignment: Text.AlignLeft
+                        elide: Text.ElideRight
+                    }
+
+                    Label {
+                        Layout.fillWidth: true
+                        visible: backend.hardwareModel !== "" || backend.hardwareVendor !== ""
+                        text: [backend.hardwareVendor, backend.hardwareModel].filter(function(s) { return s !== "" }).join(" • ")
+                        font.pixelSize: 13
+                        color: theme.colors.muted
+                        horizontalAlignment: Text.AlignLeft
+                        elide: Text.ElideRight
+                    }
+
+                    RowLayout {
+                        Layout.topMargin: 4
+                        spacing: 8
+
+                        Rectangle {
+                            implicitWidth: osBadge.implicitWidth + 16
+                            implicitHeight: 24
+                            radius: Math.min(4, theme.radius)
+                            color: Qt.alpha(theme.accent, 0.18)
+
+                            Label {
+                                id: osBadge
+                                anchors.centerIn: parent
+                                text: backend.omarchyVersion !== ""
+                                      ? "%1 %2".arg(backend.osName).arg(backend.omarchyVersion)
+                                      : backend.osName
+                                font.pixelSize: 11
+                                font.weight: Font.DemiBold
+                                color: theme.accent
+                            }
+                        }
+
+                        Label {
+                            text: qsTr("Uptime %1").arg(formatUptime(backend.uptimeSeconds))
+                            font.pixelSize: 12
+                            color: theme.colors.muted
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    SectionHeader { text: qsTr("HARDWARE SPECIFICATIONS") }
+
+    SettingsCard {
+        SettingsRow {
+            topDivider: false
+            title: qsTr("Processor")
+            subtitle: {
+                void translator.language
+                if (backend.cpuModel === "")
+                    return qsTr("Unknown")
+                return backend.cpuCores > 0
+                       ? qsTr("%1 (%2 threads)")
+                           .arg(backend.cpuModel)
+                           .arg(Number(backend.cpuCores).toLocaleString(Qt.locale(), "f", 0))
+                       : backend.cpuModel
+            }
+        }
+
+        SettingsRow {
+            title: qsTr("Graphics")
+            subtitle: backend.gpuModel !== "" ? backend.gpuModel : qsTr("Integrated graphics")
+        }
+
+        SettingsRow {
+            title: qsTr("Memory")
+            subtitle: {
+                void translator.language
+                return qsTr("%1 GB used of %2 GB")
+                    .arg(backend.memoryUsedGb.toLocaleString(Qt.locale(), "f", 1))
+                    .arg(backend.memoryTotalGb.toLocaleString(Qt.locale(), "f", 1))
+            }
+
+            Rectangle {
+                Layout.preferredWidth: 140
+                Layout.preferredHeight: 8
+                radius: Math.min(4, theme.radius)
+                color: theme.light ? Qt.rgba(0, 0, 0, 0.09) : Qt.rgba(1, 1, 1, 0.10)
+
+                Rectangle {
+                    height: parent.height
+                    width: parent.width * (backend.memoryTotalGb > 0
+                                           ? Math.max(0, Math.min(1, backend.memoryUsedGb / backend.memoryTotalGb))
+                                           : 0)
+                    radius: parent.radius
+                    color: theme.colors.blue || theme.accent
+                }
+            }
+        }
+
+        SettingsRow {
+            title: qsTr("Storage (/)")
+            subtitle: {
+                void translator.language
+                return qsTr("%1 GB used of %2 GB")
+                    .arg(backend.diskUsedGb.toLocaleString(Qt.locale(), "f", 1))
+                    .arg(backend.diskTotalGb.toLocaleString(Qt.locale(), "f", 1))
+            }
+
+            Rectangle {
+                Layout.preferredWidth: 140
+                Layout.preferredHeight: 8
+                radius: Math.min(4, theme.radius)
+                color: theme.light ? Qt.rgba(0, 0, 0, 0.09) : Qt.rgba(1, 1, 1, 0.10)
+
+                Rectangle {
+                    height: parent.height
+                    width: parent.width * (backend.diskTotalGb > 0
+                                           ? Math.max(0, Math.min(1, backend.diskUsedGb / backend.diskTotalGb))
+                                           : 0)
+                    radius: parent.radius
+                    color: theme.colors.magenta || theme.accent
+                }
+            }
+        }
+
+        SettingsRow {
+            title: qsTr("Linux Kernel")
+            subtitle: backend.kernelVersion
+        }
+    }
+
+    SectionHeader { text: qsTr("SESSION & POWER") }
+
+    SettingsCard {
+        SettingsRow {
+            topDivider: false
+            title: qsTr("Power & Session Actions")
+            subtitle: qsTr("Lock, sign out, restart, or shut down this computer.")
+
+            AccentButton {
+                text: qsTr("Lock")
+                onClicked: backend.systemAction("lock")
+            }
+
+            AccentButton {
+                text: qsTr("Log Out")
+                onClicked: page.requestSystemAction("logout", qsTr("Log out of your current session?"))
+            }
+
+            AccentButton {
+                text: qsTr("Reboot")
+                onClicked: page.requestSystemAction("reboot", qsTr("Restart this computer now?"))
+            }
+
+            AccentButton {
+                danger: true
+                text: qsTr("Shut Down")
+                onClicked: page.requestSystemAction("shutdown", qsTr("Shut down this computer now?"))
+            }
+        }
+    }
+}

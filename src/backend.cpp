@@ -1,0 +1,1435 @@
+#include "backend.h"
+
+#include <QDir>
+#include <QFile>
+#include <QFileInfo>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QRegularExpression>
+#include <QSaveFile>
+#include <QStorageInfo>
+#include <QSysInfo>
+#include <algorithm>
+#include <cmath>
+
+namespace {
+
+QString readTrimmedFile(const QString &path) {
+    QFile file(path);
+    if (!file.open(QIODevice::ReadOnly))
+        return {};
+    return QString::fromUtf8(file.readAll()).trimmed();
+}
+
+QString firstNonEmptyLine(const QString &text) {
+    for (const QString &line : text.split('\n')) {
+        const QString trimmed = line.trimmed();
+        if (!trimmed.isEmpty())
+            return trimmed;
+    }
+    return {};
+}
+
+QStringList nonEmptyLines(const QString &text) {
+    QStringList out;
+    for (const QString &line : text.split('\n')) {
+        const QString trimmed = line.trimmed();
+        if (!trimmed.isEmpty())
+            out << trimmed;
+    }
+    return out;
+}
+
+int rotationFromTransform(int transform) {
+    switch (transform % 4) {
+    case 1: return 90;
+    case 2: return 180;
+    case 3: return 270;
+    default: return 0;
+    }
+}
+
+} // namespace
+
+Backend::Paths Backend::Paths::defaults() {
+    const QString home = QDir::homePath();
+    return {
+        home + "/.config/omarchy/shell.json",
+        home + "/.local/state/omarchy/toggles",
+        "/sys/class/power_supply",
+        "/proc/meminfo",
+        "/proc/uptime",
+        "/proc/cpuinfo",
+        home + "/.local/state/omarchy/current",
+    };
+}
+
+Backend::Backend(QObject *parent)
+    : Backend(new ProcessSystemRunner(nullptr), Paths::defaults(), true, parent) {
+    m_runner->setParent(this);
+}
+
+Backend::Backend(SystemRunner *runner, const Paths &paths, bool autoRefresh, QObject *parent)
+    : QObject(parent), m_runner(runner), m_paths(paths) {
+    m_userName = qEnvironmentVariable("USER");
+    if (m_userName.isEmpty())
+        m_userName = QDir::home().dirName();
+    m_hostName = QSysInfo::machineHostName();
+    m_kernelVersion = QSysInfo::kernelVersion();
+
+    m_statusTimer.setSingleShot(true);
+    m_statusTimer.setInterval(4500);
+    connect(&m_statusTimer, &QTimer::timeout, this, &Backend::dismissStatus);
+
+    initWatchers();
+
+    if (autoRefresh)
+        QTimer::singleShot(0, this, &Backend::refreshAll);
+}
+
+void Backend::initWatchers() {
+    m_watchDebounce.setSingleShot(true);
+    m_watchDebounce.setInterval(150);
+    connect(&m_watcher, &QFileSystemWatcher::directoryChanged, this, [this] { m_watchDebounce.start(); });
+    connect(&m_watcher, &QFileSystemWatcher::fileChanged, this, [this] { m_watchDebounce.start(); });
+    connect(&m_watchDebounce, &QTimer::timeout, this, [this] {
+        rearmWatchers();
+        readLocalToggles();
+        readIdleTimers();
+        refreshAppearance();
+        refreshShell();
+        refreshNotifications();
+        refreshPower();
+    });
+    rearmWatchers();
+}
+
+void Backend::rearmWatchers() {
+    const QStringList existing = m_watcher.files() + m_watcher.directories();
+    if (!existing.isEmpty())
+        m_watcher.removePaths(existing);
+
+    const QStringList candidates = {
+        m_paths.shellJson,
+        QFileInfo(m_paths.shellJson).absolutePath(),
+        m_paths.togglesDir,
+        m_paths.togglesDir + "/hypr",
+        m_paths.themeCurrentDir,
+    };
+    for (const QString &path : candidates) {
+        if (!path.isEmpty() && QFileInfo::exists(path))
+            m_watcher.addPath(path);
+    }
+}
+
+void Backend::dismissStatus() {
+    m_statusTimer.stop();
+    if (m_statusKey.isEmpty() && m_statusDetail.isEmpty())
+        return;
+    m_statusKey.clear();
+    m_statusDetail.clear();
+    m_statusIsError = false;
+    emit statusChanged();
+}
+
+void Backend::setStatus(const QString &key, const QString &detail, bool isError) {
+    m_statusKey = key;
+    m_statusDetail = detail.trimmed();
+    m_statusIsError = isError;
+    emit statusChanged();
+    if (!isError)
+        m_statusTimer.start();
+    else
+        m_statusTimer.stop();
+}
+
+void Backend::runQuery(const QString &program, const QStringList &args, SystemRunner::Callback callback,
+                       int timeoutMs) {
+    if (!m_runner)
+        return;
+    m_runner->run(program, args, std::move(callback), timeoutMs, false);
+}
+
+void Backend::runAction(const QString &program, const QStringList &args, const QString &successKey,
+                        const QString &refreshTarget, int timeoutMs) {
+    if (!m_runner)
+        return;
+    const bool wasBusy = m_pendingOps > 0;
+    ++m_pendingOps;
+    if (!wasBusy)
+        emit busyChanged();
+
+    m_runner->run(
+        program, args,
+        [this, program, successKey, refreshTarget](const SystemRunner::Result &result) {
+            m_pendingOps = std::max(0, m_pendingOps - 1);
+            if (m_pendingOps == 0)
+                emit busyChanged();
+
+            if (!result.started) {
+                setStatus("missingTool", program, true);
+            } else if (result.timedOut) {
+                setStatus("commandTimedOut", program, true);
+            } else if (result.exitCode != 0) {
+                const QString detail = firstNonEmptyLine(result.stderrText.isEmpty() ? result.stdoutText : result.stderrText);
+                setStatus("actionFailed", detail.isEmpty() ? program : detail, true);
+            } else if (!successKey.isEmpty()) {
+                setStatus(successKey, {}, false);
+            }
+
+            if (!refreshTarget.isEmpty())
+                refreshSection(refreshTarget);
+        },
+        timeoutMs, true);
+}
+
+void Backend::refreshAll() {
+    readLocalToggles();
+    readBatteryInfo();
+    readIdleTimers();
+    readProcStats();
+    refreshNetwork(false);
+    refreshBluetooth();
+    refreshSound();
+    refreshDisplay();
+    refreshAppearance();
+    refreshShell();
+    refreshNotifications();
+    refreshPower();
+    refreshInput();
+    refreshLanguage();
+    refreshDefaults();
+    refreshAbout();
+}
+
+void Backend::refreshSection(const QString &sectionId) {
+    if (sectionId == "network")
+        refreshNetwork(false);
+    else if (sectionId == "bluetooth")
+        refreshBluetooth();
+    else if (sectionId == "sound")
+        refreshSound();
+    else if (sectionId == "display")
+        refreshDisplay();
+    else if (sectionId == "appearance")
+        refreshAppearance();
+    else if (sectionId == "shell")
+        refreshShell();
+    else if (sectionId == "notifications")
+        refreshNotifications();
+    else if (sectionId == "power")
+        refreshPower();
+    else if (sectionId == "input")
+        refreshInput();
+    else if (sectionId == "language")
+        refreshLanguage();
+    else if (sectionId == "defaults")
+        refreshDefaults();
+    else if (sectionId == "about")
+        refreshAbout();
+    else
+        refreshAll();
+}
+
+// --- Static parsers ---
+
+QStringList Backend::splitNmcliLine(const QString &line) {
+    QStringList fields;
+    QString current;
+    bool escaped = false;
+    for (const QChar c : line) {
+        if (escaped) {
+            current += c;
+            escaped = false;
+        } else if (c == '\\') {
+            escaped = true;
+        } else if (c == ':') {
+            fields << current;
+            current.clear();
+        } else {
+            current += c;
+        }
+    }
+    fields << current;
+    return fields;
+}
+
+QVariantList Backend::parseNetworkDevices(const QString &output) {
+    QVariantList list;
+    for (const QString &raw : output.split('\n')) {
+        if (raw.trimmed().isEmpty())
+            continue;
+        const QStringList parts = splitNmcliLine(raw);
+        if (parts.size() < 4)
+            continue;
+        const QString type = parts[1];
+        if (type == "loopback" || type == "wifi-p2p")
+            continue;
+        QVariantMap item;
+        item["device"] = parts[0];
+        item["type"] = type;
+        item["state"] = parts[2];
+        item["connection"] = parts[3];
+        list << item;
+    }
+    return list;
+}
+
+QVariantList Backend::parseWifiList(const QString &output) {
+    QHash<QString, QVariantMap> bySsid;
+    for (const QString &raw : output.split('\n')) {
+        if (raw.trimmed().isEmpty())
+            continue;
+        const QStringList parts = splitNmcliLine(raw);
+        if (parts.size() < 4)
+            continue;
+        const QString ssid = parts[1].trimmed();
+        if (ssid.isEmpty())
+            continue;
+        const bool inUse = parts[0].trimmed() == "*";
+        const int signal = parts[2].toInt();
+        const QString security = parts[3].trimmed();
+
+        const auto existing = bySsid.find(ssid);
+        if (existing != bySsid.end()) {
+            const bool prevInUse = existing->value("inUse").toBool();
+            const int prevSignal = existing->value("signal").toInt();
+            if (inUse || (!prevInUse && signal > prevSignal)) {
+                (*existing)["inUse"] = prevInUse || inUse;
+                (*existing)["signal"] = std::max(prevSignal, signal);
+                if (!security.isEmpty())
+                    (*existing)["security"] = security;
+            }
+        } else {
+            QVariantMap entry;
+            entry["ssid"] = ssid;
+            entry["signal"] = signal;
+            entry["security"] = security.isEmpty() ? QStringLiteral("Open") : security;
+            entry["secured"] = !security.isEmpty() && security != "--";
+            entry["inUse"] = inUse;
+            bySsid.insert(ssid, entry);
+        }
+    }
+
+    QVariantList list;
+    for (auto it = bySsid.constBegin(); it != bySsid.constEnd(); ++it)
+        list << it.value();
+    std::sort(list.begin(), list.end(), [](const QVariant &a, const QVariant &b) {
+        const QVariantMap ma = a.toMap();
+        const QVariantMap mb = b.toMap();
+        if (ma["inUse"].toBool() != mb["inUse"].toBool())
+            return ma["inUse"].toBool();
+        return ma["signal"].toInt() > mb["signal"].toInt();
+    });
+    return list;
+}
+
+bool Backend::parseWpctlVolume(const QString &output, int *percent, bool *muted) {
+    // Format: "Volume: 0.80" or "Volume: 1.00 [MUTED]"
+    static const QRegularExpression re("Volume:\\s*([0-9]+(?:\\.[0-9]+)?)");
+    const auto match = re.match(output);
+    if (!match.hasMatch())
+        return false;
+    if (percent)
+        *percent = std::clamp(static_cast<int>(std::lround(match.captured(1).toDouble() * 100.0)), 0, 150);
+    if (muted)
+        *muted = output.contains("[MUTED]");
+    return true;
+}
+
+QVariantList Backend::parseAudioDevices(const QString &jsonOutput, const QString &defaultName, bool skipMonitors) {
+    QVariantList list;
+    const QJsonDocument doc = QJsonDocument::fromJson(jsonOutput.toUtf8());
+    if (!doc.isArray())
+        return list;
+
+    for (const QJsonValue &val : doc.array()) {
+        const QJsonObject obj = val.toObject();
+        const QString name = obj.value("name").toString();
+        if (name.isEmpty())
+            continue;
+        if (skipMonitors && (name.endsWith(".monitor") || obj.value("monitor_source").toString() == name))
+            continue;
+        if (skipMonitors && obj.value("properties").toObject().value("device.class").toString() == "monitor")
+            continue;
+
+        QString description = obj.value("description").toString();
+        if (description.isEmpty())
+            description = name;
+        QVariantMap item;
+        item["name"] = name;
+        item["description"] = description;
+        item["isDefault"] = (name == defaultName);
+        list << item;
+    }
+    return list;
+}
+
+QVariantList Backend::parseMonitors(const QString &jsonOutput) {
+    QVariantList list;
+    const QJsonDocument doc = QJsonDocument::fromJson(jsonOutput.toUtf8());
+    if (!doc.isArray())
+        return list;
+
+    for (const QJsonValue &val : doc.array()) {
+        const QJsonObject obj = val.toObject();
+        QVariantMap mon;
+        mon["name"] = obj.value("name").toString();
+        mon["description"] = obj.value("description").toString();
+        mon["make"] = obj.value("make").toString();
+        mon["model"] = obj.value("model").toString();
+        mon["width"] = obj.value("width").toInt();
+        mon["height"] = obj.value("height").toInt();
+        mon["refreshRate"] = static_cast<int>(std::lround(obj.value("refreshRate").toDouble()));
+        mon["scale"] = obj.value("scale").toDouble(1.0);
+        mon["rotation"] = rotationFromTransform(obj.value("transform").toInt());
+        mon["focused"] = obj.value("focused").toBool();
+        mon["vrr"] = obj.value("vrr").toBool();
+        mon["disabled"] = obj.value("disabled").toBool();
+        list << mon;
+    }
+    return list;
+}
+
+// --- Local files ---
+
+void Backend::readLocalToggles() {
+    const QDir dir(m_paths.togglesDir);
+    const bool screensaver = !dir.exists("screensaver-off");
+    const bool barVis = !dir.exists("bar-off");
+    const bool crashCap = !dir.exists("crash-capture-off");
+    const bool susp = !dir.exists("suspend-off");
+    const bool fullDesk = dir.exists("fullscreen-desktop");
+    const bool touchpad = !QFileInfo::exists(m_paths.togglesDir + "/hypr/touchpad-disabled-name");
+    const bool touchscreen = !QFileInfo::exists(m_paths.togglesDir + "/hypr/touchscreen-disabled-name");
+
+    if (screensaver != m_screensaverEnabled || crashCap != m_crashCaptureEnabled) {
+        m_screensaverEnabled = screensaver;
+        m_crashCaptureEnabled = crashCap;
+        emit notificationsChanged();
+    }
+    if (barVis != m_barVisible || fullDesk != m_fullscreenDesktop) {
+        m_barVisible = barVis;
+        m_fullscreenDesktop = fullDesk;
+        emit shellChanged();
+    }
+    if (susp != m_suspendEnabled) {
+        m_suspendEnabled = susp;
+        emit powerChanged();
+    }
+    if (touchpad != m_touchpadEnabled || touchscreen != m_touchscreenEnabled) {
+        m_touchpadEnabled = touchpad;
+        m_touchscreenEnabled = touchscreen;
+        emit inputChanged();
+    }
+}
+
+void Backend::readBatteryInfo() {
+    const QDir dir(m_paths.powerSupplyDir);
+    bool foundBattery = false;
+    int percent = 0;
+    QString status;
+    bool acOnline = false;
+
+    for (const QFileInfo &entry : dir.entryInfoList(QDir::Dirs | QDir::NoDotAndDotDot)) {
+        const QString type = readTrimmedFile(entry.filePath() + "/type");
+        if (type == "Battery" && !foundBattery) {
+            foundBattery = true;
+            percent = readTrimmedFile(entry.filePath() + "/capacity").toInt();
+            status = readTrimmedFile(entry.filePath() + "/status");
+        } else if (type == "Mains") {
+            if (readTrimmedFile(entry.filePath() + "/online") == "1")
+                acOnline = true;
+        }
+    }
+
+    if (foundBattery != m_hasBattery || percent != m_batteryPercent
+        || status != m_batteryStatus || acOnline != m_onAcPower) {
+        m_hasBattery = foundBattery;
+        m_batteryPercent = percent;
+        m_batteryStatus = status;
+        m_onAcPower = acOnline;
+        emit powerChanged();
+    }
+}
+
+void Backend::readIdleTimers() {
+    int screensaverSec = 300;
+    int lockSec = 600;
+    QFile file(m_paths.shellJson);
+    if (file.open(QIODevice::ReadOnly)) {
+        const QJsonObject root = QJsonDocument::fromJson(file.readAll()).object();
+        const QJsonObject idle = root.value("idle").toObject();
+        if (idle.contains("screensaver"))
+            screensaverSec = idle.value("screensaver").toInt(300);
+        if (idle.contains("lock"))
+            lockSec = idle.value("lock").toInt(600);
+    }
+    if (screensaverSec != m_idleScreensaverSeconds || lockSec != m_idleLockSeconds) {
+        m_idleScreensaverSeconds = screensaverSec;
+        m_idleLockSeconds = lockSec;
+        emit powerChanged();
+    }
+}
+
+void Backend::readProcStats() {
+    // Memory from /proc/meminfo (readAll is required because procfs files report size 0).
+    qint64 memTotalKb = 0;
+    qint64 memAvailKb = 0;
+    if (QFile file(m_paths.procMeminfo); file.open(QIODevice::ReadOnly)) {
+        const QString content = QString::fromUtf8(file.readAll());
+        for (const QString &line : content.split('\n')) {
+            if (line.startsWith("MemTotal:"))
+                memTotalKb = line.split(QRegularExpression("\\s+")).value(1).toLongLong();
+            else if (line.startsWith("MemAvailable:"))
+                memAvailKb = line.split(QRegularExpression("\\s+")).value(1).toLongLong();
+        }
+    }
+    constexpr double kbPerGb = 1024.0 * 1024.0;
+    m_memoryTotalGb = memTotalKb / kbPerGb;
+    m_memoryUsedGb = std::max<qint64>(0, memTotalKb - memAvailKb) / kbPerGb;
+
+    // Uptime from /proc/uptime
+    const QString uptimeRaw = readTrimmedFile(m_paths.procUptime);
+    m_uptimeSeconds = static_cast<qint64>(uptimeRaw.section(' ', 0, 0).toDouble());
+
+    // CPU model & core count from /proc/cpuinfo
+    if (QFile file(m_paths.procCpuinfo); file.open(QIODevice::ReadOnly)) {
+        int cores = 0;
+        QString model;
+        const QString content = QString::fromUtf8(file.readAll());
+        for (const QString &line : content.split('\n')) {
+            if (line.startsWith("processor"))
+                ++cores;
+            else if (model.isEmpty() && line.startsWith("model name"))
+                model = line.section(':', 1).trimmed();
+        }
+        if (cores > 0)
+            m_cpuCores = cores;
+        if (!model.isEmpty())
+            m_cpuModel = model;
+    }
+
+    // Root filesystem usage
+    const QStorageInfo root = QStorageInfo::root();
+    if (root.isValid() && root.bytesTotal() > 0) {
+        constexpr double bytesPerGb = 1000.0 * 1000.0 * 1000.0;
+        m_diskTotalGb = root.bytesTotal() / bytesPerGb;
+        m_diskUsedGb = (root.bytesTotal() - root.bytesAvailable()) / bytesPerGb;
+    }
+    emit aboutChanged();
+}
+
+// --- Section Refreshes ---
+
+void Backend::refreshNetwork(bool rescanWifi) {
+    m_wifiAvailable = m_runner && m_runner->hasExecutable("nmcli");
+    if (!m_wifiAvailable) {
+        emit networkChanged();
+        return;
+    }
+
+    runQuery("nmcli", {"radio", "wifi"}, [this](const SystemRunner::Result &res) {
+        if (res.ok()) {
+            m_wifiEnabled = res.stdoutText.trimmed() == "enabled";
+            emit networkChanged();
+        }
+    });
+
+    runQuery("nmcli", {"-t", "-f", "DEVICE,TYPE,STATE,CONNECTION", "dev", "status"},
+             [this](const SystemRunner::Result &res) {
+                 if (res.ok()) {
+                     m_networkDevices = parseNetworkDevices(res.stdoutText);
+                     QStringList active;
+                     for (const QVariant &v : m_networkDevices) {
+                         const QVariantMap m = v.toMap();
+                         if (m["state"].toString() == "connected" && !m["connection"].toString().isEmpty())
+                             active << m["connection"].toString();
+                     }
+                     m_activeNetworkSummary = active.join(" • ");
+                     emit networkChanged();
+                 }
+             });
+
+    if (rescanWifi) {
+        m_scanningWifi = true;
+        emit networkChanged();
+    }
+    runQuery("nmcli",
+             {"-t", "-f", "IN-USE,SSID,SIGNAL,SECURITY", "dev", "wifi", "list", "--rescan",
+              rescanWifi ? "yes" : "no"},
+             [this](const SystemRunner::Result &res) {
+                 m_scanningWifi = false;
+                 if (res.ok())
+                     m_wifiNetworks = parseWifiList(res.stdoutText);
+                 emit networkChanged();
+             },
+             rescanWifi ? 25000 : 10000);
+}
+
+void Backend::refreshBluetooth() {
+    m_bluetoothAvailable = m_runner && m_runner->hasExecutable("bluetoothctl");
+    if (!m_bluetoothAvailable) {
+        emit bluetoothChanged();
+        return;
+    }
+
+    runQuery("bluetoothctl", {"show"}, [this](const SystemRunner::Result &res) {
+        if (!res.ok())
+            return;
+        for (const QString &line : res.stdoutText.split('\n')) {
+            const QString trimmed = line.trimmed();
+            if (trimmed.startsWith("Name:"))
+                m_bluetoothControllerName = trimmed.section(':', 1).trimmed();
+            else if (trimmed.startsWith("Powered:"))
+                m_bluetoothPowered = trimmed.section(':', 1).trimmed() == "yes";
+            else if (trimmed.startsWith("Discoverable:"))
+                m_bluetoothDiscoverable = trimmed.section(':', 1).trimmed() == "yes";
+        }
+        emit bluetoothChanged();
+    });
+
+    runQuery("bluetoothctl", {"devices", "Paired"}, [this](const SystemRunner::Result &res) {
+        if (!res.ok())
+            return;
+        m_pairedBt.clear();
+        for (const QString &line : res.stdoutText.split('\n')) {
+            if (!line.startsWith("Device "))
+                continue;
+            const QString rest = line.mid(7).trimmed();
+            const QString addr = rest.section(' ', 0, 0);
+            const QString name = rest.section(' ', 1).trimmed();
+            if (!addr.isEmpty())
+                m_pairedBt.insert(addr, name.isEmpty() ? addr : name);
+        }
+        rebuildBluetoothDevices();
+    });
+
+    runQuery("bluetoothctl", {"devices", "Connected"}, [this](const SystemRunner::Result &res) {
+        if (!res.ok())
+            return;
+        m_connectedBt.clear();
+        for (const QString &line : res.stdoutText.split('\n')) {
+            if (!line.startsWith("Device "))
+                continue;
+            const QString addr = line.mid(7).trimmed().section(' ', 0, 0);
+            if (!addr.isEmpty())
+                m_connectedBt.insert(addr);
+        }
+        rebuildBluetoothDevices();
+    });
+}
+
+void Backend::rebuildBluetoothDevices() {
+    QVariantList list;
+    for (auto it = m_pairedBt.constBegin(); it != m_pairedBt.constEnd(); ++it) {
+        QVariantMap dev;
+        dev["address"] = it.key();
+        dev["name"] = it.value().toString();
+        dev["connected"] = m_connectedBt.contains(it.key());
+        dev["paired"] = true;
+        list << dev;
+    }
+    std::sort(list.begin(), list.end(), [](const QVariant &a, const QVariant &b) {
+        const QVariantMap ma = a.toMap();
+        const QVariantMap mb = b.toMap();
+        if (ma["connected"].toBool() != mb["connected"].toBool())
+            return ma["connected"].toBool();
+        return ma["name"].toString().compare(mb["name"].toString(), Qt::CaseInsensitive) < 0;
+    });
+    m_bluetoothDevices = list;
+    emit bluetoothChanged();
+}
+
+void Backend::refreshSound() {
+    m_audioAvailable = m_runner && (m_runner->hasExecutable("wpctl") || m_runner->hasExecutable("pactl"));
+    if (!m_audioAvailable) {
+        emit soundChanged();
+        return;
+    }
+
+    runQuery("wpctl", {"get-volume", "@DEFAULT_AUDIO_SINK@"}, [this](const SystemRunner::Result &res) {
+        if (res.ok() && parseWpctlVolume(res.stdoutText, &m_outputVolume, &m_outputMuted))
+            emit soundChanged();
+    });
+
+    runQuery("wpctl", {"get-volume", "@DEFAULT_AUDIO_SOURCE@"}, [this](const SystemRunner::Result &res) {
+        if (res.ok() && parseWpctlVolume(res.stdoutText, &m_inputVolume, &m_inputMuted))
+            emit soundChanged();
+    });
+
+    runQuery("pactl", {"get-default-sink"}, [this](const SystemRunner::Result &res) {
+        if (res.ok()) {
+            m_defaultSink = res.stdoutText.trimmed();
+            if (!m_rawSinksJson.isEmpty())
+                m_audioOutputs = parseAudioDevices(m_rawSinksJson, m_defaultSink, false);
+            emit soundChanged();
+        }
+    });
+
+    runQuery("pactl", {"get-default-source"}, [this](const SystemRunner::Result &res) {
+        if (res.ok()) {
+            m_defaultSource = res.stdoutText.trimmed();
+            if (!m_rawSourcesJson.isEmpty())
+                m_audioInputs = parseAudioDevices(m_rawSourcesJson, m_defaultSource, true);
+            emit soundChanged();
+        }
+    });
+
+    runQuery("pactl", {"-f", "json", "list", "sinks"}, [this](const SystemRunner::Result &res) {
+        if (res.ok()) {
+            m_rawSinksJson = res.stdoutText;
+            m_audioOutputs = parseAudioDevices(m_rawSinksJson, m_defaultSink, false);
+            emit soundChanged();
+        }
+    });
+
+    runQuery("pactl", {"-f", "json", "list", "sources"}, [this](const SystemRunner::Result &res) {
+        if (res.ok()) {
+            m_rawSourcesJson = res.stdoutText;
+            m_audioInputs = parseAudioDevices(m_rawSourcesJson, m_defaultSource, true);
+            emit soundChanged();
+        }
+    });
+}
+
+void Backend::refreshDisplay() {
+    runQuery("hyprctl", {"monitors", "-j"}, [this](const SystemRunner::Result &res) {
+        if (res.ok()) {
+            m_monitors = parseMonitors(res.stdoutText);
+            emit displayChanged();
+        }
+    });
+
+    runQuery("brightnessctl", {"-m", "info"}, [this](const SystemRunner::Result &res) {
+        if (res.ok()) {
+            // Format: intel_backlight,backlight,96000,100%,96000
+            const QStringList parts = firstNonEmptyLine(res.stdoutText).split(',');
+            if (parts.size() >= 4) {
+                QString pct = parts[3];
+                pct.remove('%');
+                bool ok = false;
+                const int val = pct.toInt(&ok);
+                if (ok) {
+                    m_brightnessAvailable = true;
+                    m_brightness = std::clamp(val, 1, 100);
+                    emit displayChanged();
+                    return;
+                }
+            }
+        }
+        m_brightnessAvailable = false;
+        emit displayChanged();
+    });
+
+    runQuery("omarchy", {"display", "text", "size"}, [this](const SystemRunner::Result &res) {
+        if (!res.ok())
+            return;
+        static const QRegularExpression re("text size:\\s*(\\d+)");
+        const auto match = re.match(res.stdoutText);
+        if (match.hasMatch()) {
+            m_textSize = std::clamp(match.captured(1).toInt(), 9, 20);
+            emit displayChanged();
+        }
+    });
+
+    runQuery("omarchy", {"toggle", "nightlight", "--status"}, [this](const SystemRunner::Result &res) {
+        if (!res.ok())
+            return;
+        const QJsonObject obj = QJsonDocument::fromJson(res.stdoutText.toUtf8()).object();
+        m_nightLightEnabled = obj.value("enabled").toBool();
+        emit displayChanged();
+    });
+}
+
+void Backend::refreshAppearance() {
+    runQuery("omarchy", {"theme", "current"}, [this](const SystemRunner::Result &res) {
+        if (res.ok()) {
+            m_currentTheme = firstNonEmptyLine(res.stdoutText);
+            emit appearanceChanged();
+        }
+    });
+
+    runQuery("omarchy", {"theme", "list"}, [this](const SystemRunner::Result &res) {
+        if (res.ok()) {
+            m_availableThemes = nonEmptyLines(res.stdoutText);
+            emit appearanceChanged();
+        }
+    });
+
+    runQuery("omarchy", {"hyprland", "corners"}, [this](const SystemRunner::Result &res) {
+        if (res.ok()) {
+            const QString val = firstNonEmptyLine(res.stdoutText);
+            if (!val.isEmpty()) {
+                m_windowCorners = val;
+                emit appearanceChanged();
+            }
+        }
+    });
+
+    runQuery("omarchy", {"hyprland", "window", "transparency"}, [this](const SystemRunner::Result &res) {
+        if (res.ok()) {
+            const QString val = firstNonEmptyLine(res.stdoutText);
+            if (!val.isEmpty()) {
+                m_windowTransparency = val;
+                emit appearanceChanged();
+            }
+        }
+    });
+
+    runQuery("omarchy-hyprland-animations-off", {}, [this](const SystemRunner::Result &res) {
+        if (res.started && !res.timedOut) {
+            m_animationsEnabled = (res.exitCode != 0);
+            emit appearanceChanged();
+        }
+    });
+
+    runQuery("omarchy", {"font", "current"}, [this](const SystemRunner::Result &res) {
+        if (res.ok()) {
+            m_currentFont = firstNonEmptyLine(res.stdoutText);
+            emit appearanceChanged();
+        }
+    });
+
+    runQuery("omarchy", {"font", "list"}, [this](const SystemRunner::Result &res) {
+        if (res.ok()) {
+            m_availableFonts = nonEmptyLines(res.stdoutText);
+            emit appearanceChanged();
+        }
+    });
+
+    runQuery("omarchy", {"icons", "current"}, [this](const SystemRunner::Result &res) {
+        if (res.ok()) {
+            m_currentIconSet = firstNonEmptyLine(res.stdoutText);
+            emit appearanceChanged();
+        }
+    });
+
+    runQuery("omarchy", {"icons", "list"}, [this](const SystemRunner::Result &res) {
+        if (res.ok()) {
+            m_availableIconSets = nonEmptyLines(res.stdoutText);
+            emit appearanceChanged();
+        }
+    });
+}
+
+void Backend::refreshShell() {
+    readLocalToggles();
+
+    runQuery("omarchy", {"bar", "position"}, [this](const SystemRunner::Result &res) {
+        if (res.ok()) {
+            const QString val = firstNonEmptyLine(res.stdoutText);
+            if (!val.isEmpty()) {
+                m_barPosition = val;
+                emit shellChanged();
+            }
+        }
+    });
+
+    runQuery("omarchy", {"bar", "background"}, [this](const SystemRunner::Result &res) {
+        if (res.ok()) {
+            const QString val = firstNonEmptyLine(res.stdoutText);
+            if (!val.isEmpty()) {
+                m_barBackground = val;
+                emit shellChanged();
+            }
+        }
+    });
+
+    runQuery("omarchy", {"dock", "position"}, [this](const SystemRunner::Result &res) {
+        if (res.ok()) {
+            const QString val = firstNonEmptyLine(res.stdoutText);
+            if (!val.isEmpty()) {
+                m_dockPosition = val;
+                emit shellChanged();
+            }
+        }
+    });
+
+    runQuery("omarchy", {"dock", "visibility"}, [this](const SystemRunner::Result &res) {
+        if (res.ok()) {
+            const QString val = firstNonEmptyLine(res.stdoutText);
+            if (!val.isEmpty()) {
+                m_dockVisibility = val;
+                emit shellChanged();
+            }
+        }
+    });
+}
+
+void Backend::refreshNotifications() {
+    readLocalToggles();
+    runQuery("omarchy-shell", {"notifications", "isDnd"}, [this](const SystemRunner::Result &res) {
+        if (res.ok()) {
+            m_doNotDisturb = firstNonEmptyLine(res.stdoutText) == "on";
+            emit notificationsChanged();
+        }
+    });
+}
+
+void Backend::refreshPower() {
+    readLocalToggles();
+    readBatteryInfo();
+    readIdleTimers();
+
+    runQuery("powerprofilesctl", {"list"}, [this](const SystemRunner::Result &res) {
+        if (!res.ok())
+            return;
+        QStringList profiles;
+        QString active;
+        static const QRegularExpression re("^([* ])\\s+([a-z-]+):$");
+        for (const QString &line : res.stdoutText.split('\n')) {
+            const auto m = re.match(line);
+            if (m.hasMatch()) {
+                const QString name = m.captured(2);
+                profiles << name;
+                if (m.captured(1) == "*")
+                    active = name;
+            }
+        }
+        if (!profiles.isEmpty())
+            m_availablePowerProfiles = profiles;
+        if (!active.isEmpty())
+            m_powerProfile = active;
+        emit powerChanged();
+    });
+
+    runQuery("omarchy", {"toggle", "idle", "status"}, [this](const SystemRunner::Result &res) {
+        if (!res.ok())
+            return;
+        const QJsonObject obj = QJsonDocument::fromJson(res.stdoutText.toUtf8()).object();
+        m_stayAwake = obj.value("enabled").toBool();
+        emit powerChanged();
+    });
+}
+
+void Backend::refreshInput() {
+    readLocalToggles();
+    runQuery("omarchy", {"device", "keyboard", "toprow"}, [this](const SystemRunner::Result &res) {
+        if (res.ok()) {
+            const QString val = firstNonEmptyLine(res.stdoutText);
+            if (!val.isEmpty()) {
+                m_keyboardTopRow = val;
+                emit inputChanged();
+            }
+        }
+    });
+}
+
+void Backend::refreshLanguage() {
+    runQuery("omarchy", {"language"}, [this](const SystemRunner::Result &res) {
+        if (res.ok()) {
+            const QString val = firstNonEmptyLine(res.stdoutText);
+            if (!val.isEmpty()) {
+                m_currentLanguage = val;
+                emit languageChanged();
+            }
+        }
+    });
+
+    runQuery("omarchy", {"language", "list"}, [this](const SystemRunner::Result &res) {
+        if (!res.ok())
+            return;
+        QVariantList list;
+        for (const QString &line : res.stdoutText.split('\n')) {
+            const QStringList cols = line.split('\t');
+            if (cols.size() >= 3) {
+                QVariantMap entry;
+                entry["nativeName"] = cols[0].trimmed();
+                entry["code"] = cols[1].trimmed();
+                entry["englishName"] = cols[2].trimmed();
+                list << entry;
+            }
+        }
+        if (!list.isEmpty()) {
+            m_availableLanguages = list;
+            emit languageChanged();
+        }
+    });
+
+    runQuery("omarchy", {"region", "formats"}, [this](const SystemRunner::Result &res) {
+        if (res.ok()) {
+            const QString val = firstNonEmptyLine(res.stdoutText);
+            if (!val.isEmpty()) {
+                m_regionFormat = val;
+                emit languageChanged();
+            }
+        }
+    });
+
+    runQuery("timedatectl", {"show", "-p", "Timezone", "-p", "NTP"}, [this](const SystemRunner::Result &res) {
+        if (!res.ok())
+            return;
+        for (const QString &line : res.stdoutText.split('\n')) {
+            if (line.startsWith("Timezone="))
+                m_timezone = line.section('=', 1).trimmed();
+            else if (line.startsWith("NTP="))
+                m_ntpEnabled = line.section('=', 1).trimmed() == "yes";
+        }
+        emit languageChanged();
+    });
+}
+
+void Backend::refreshDefaults() {
+    runQuery("omarchy", {"default", "browser"}, [this](const SystemRunner::Result &res) {
+        if (res.ok()) {
+            m_defaultBrowser = firstNonEmptyLine(res.stdoutText);
+            emit defaultsChanged();
+        }
+    });
+    runQuery("omarchy", {"default", "terminal"}, [this](const SystemRunner::Result &res) {
+        if (res.ok()) {
+            m_defaultTerminal = firstNonEmptyLine(res.stdoutText);
+            emit defaultsChanged();
+        }
+    });
+    runQuery("omarchy", {"default", "editor"}, [this](const SystemRunner::Result &res) {
+        if (res.ok()) {
+            m_defaultEditor = firstNonEmptyLine(res.stdoutText);
+            emit defaultsChanged();
+        }
+    });
+    runQuery("omarchy", {"default", "dictation"}, [this](const SystemRunner::Result &res) {
+        if (res.ok()) {
+            m_defaultDictation = firstNonEmptyLine(res.stdoutText);
+            emit defaultsChanged();
+        }
+    });
+    runQuery("omarchy", {"default", "agent"}, [this](const SystemRunner::Result &res) {
+        if (res.ok()) {
+            m_defaultAgent = firstNonEmptyLine(res.stdoutText);
+            emit defaultsChanged();
+        }
+    });
+}
+
+void Backend::refreshAbout() {
+    readProcStats();
+
+    runQuery("omarchy", {"version"}, [this](const SystemRunner::Result &res) {
+        if (res.ok()) {
+            m_omarchyVersion = firstNonEmptyLine(res.stdoutText);
+            emit aboutChanged();
+        }
+    });
+
+    runQuery("hostnamectl", {"--json=short"}, [this](const SystemRunner::Result &res) {
+        if (!res.ok())
+            return;
+        const QJsonObject obj = QJsonDocument::fromJson(res.stdoutText.toUtf8()).object();
+        if (!obj.value("Hostname").toString().isEmpty())
+            m_hostName = obj.value("Hostname").toString();
+        if (!obj.value("OperatingSystemPrettyName").toString().isEmpty())
+            m_osName = obj.value("OperatingSystemPrettyName").toString();
+        if (!obj.value("KernelRelease").toString().isEmpty())
+            m_kernelVersion = obj.value("KernelRelease").toString();
+        m_hardwareVendor = obj.value("HardwareVendor").toString();
+        m_hardwareModel = obj.value("HardwareModel").toString();
+        emit aboutChanged();
+    });
+
+    runQuery("lspci", {}, [this](const SystemRunner::Result &res) {
+        if (!res.ok())
+            return;
+        QStringList gpus;
+        for (const QString &line : res.stdoutText.split('\n')) {
+            if (line.contains("VGA compatible controller:") || line.contains("3D controller:")) {
+                const int idx = line.indexOf("controller:");
+                QString desc = idx >= 0 ? line.mid(idx + 11).trimmed() : line.trimmed();
+                desc.remove(QRegularExpression("\\s*\\(rev [^)]+\\)$"));
+                if (!desc.isEmpty())
+                    gpus << desc;
+            }
+        }
+        if (!gpus.isEmpty()) {
+            m_gpuModel = gpus.join(" + ");
+            emit aboutChanged();
+        }
+    });
+}
+
+// --- Actions ---
+
+void Backend::setWifiEnabled(bool enabled) {
+    m_wifiEnabled = enabled;
+    emit networkChanged();
+    runAction("nmcli", {"radio", "wifi", enabled ? "on" : "off"},
+              enabled ? "wifiOn" : "wifiOff", "network");
+}
+
+void Backend::scanWifi() {
+    refreshNetwork(true);
+}
+
+void Backend::connectWifi(const QString &ssid, const QString &password) {
+    if (ssid.trimmed().isEmpty())
+        return;
+    QStringList args{"dev", "wifi", "connect", ssid};
+    if (!password.isEmpty())
+        args << "password" << password;
+    runAction("nmcli", args, "wifiConnected", "network", 25000);
+}
+
+void Backend::disconnectDevice(const QString &device) {
+    if (device.trimmed().isEmpty())
+        return;
+    runAction("nmcli", {"dev", "disconnect", device}, "networkDisconnected", "network");
+}
+
+void Backend::setDnsMode(const QString &mode) {
+    m_dnsMode = mode;
+    emit networkChanged();
+    runAction("omarchy", {"dns", mode}, "saved", "network");
+}
+
+void Backend::setWifiBand(const QString &band) {
+    m_wifiBand = band;
+    emit networkChanged();
+    runAction("omarchy", {"network", "band", band}, "saved", "network");
+}
+
+void Backend::restartService(const QString &service) {
+    runAction("omarchy", {"restart", service}, "restarted", "");
+}
+
+void Backend::setBluetoothPowered(bool enabled) {
+    m_bluetoothPowered = enabled;
+    emit bluetoothChanged();
+    runAction("omarchy", {"bluetooth", "power", enabled ? "on" : "off"},
+              enabled ? "bluetoothOn" : "bluetoothOff", "bluetooth");
+}
+
+void Backend::setBluetoothDiscoverable(bool enabled) {
+    m_bluetoothDiscoverable = enabled;
+    emit bluetoothChanged();
+    runAction("bluetoothctl", {"discoverable", enabled ? "on" : "off"}, "saved", "bluetooth");
+}
+
+void Backend::connectBluetoothDevice(const QString &address) {
+    runAction("bluetoothctl", {"connect", address}, "bluetoothConnected", "bluetooth", 20000);
+}
+
+void Backend::disconnectBluetoothDevice(const QString &address) {
+    runAction("bluetoothctl", {"disconnect", address}, "bluetoothDisconnected", "bluetooth");
+}
+
+void Backend::setOutputVolume(int percent) {
+    const int clamped = std::clamp(percent, 0, 100);
+    m_outputVolume = clamped;
+    emit soundChanged();
+    runAction("wpctl", {"set-volume", "@DEFAULT_AUDIO_SINK@", QString::number(clamped) + "%"}, "", "sound");
+}
+
+void Backend::setOutputMuted(bool muted) {
+    m_outputMuted = muted;
+    emit soundChanged();
+    runAction("wpctl", {"set-mute", "@DEFAULT_AUDIO_SINK@", muted ? "1" : "0"}, "", "sound");
+}
+
+void Backend::setInputVolume(int percent) {
+    const int clamped = std::clamp(percent, 0, 100);
+    m_inputVolume = clamped;
+    emit soundChanged();
+    runAction("wpctl", {"set-volume", "@DEFAULT_AUDIO_SOURCE@", QString::number(clamped) + "%"}, "", "sound");
+}
+
+void Backend::setInputMuted(bool muted) {
+    m_inputMuted = muted;
+    emit soundChanged();
+    runAction("wpctl", {"set-mute", "@DEFAULT_AUDIO_SOURCE@", muted ? "1" : "0"}, "", "sound");
+}
+
+void Backend::setDefaultOutput(const QString &name) {
+    m_defaultSink = name;
+    m_audioOutputs = parseAudioDevices(m_rawSinksJson, m_defaultSink, false);
+    emit soundChanged();
+    runAction("pactl", {"set-default-sink", name}, "saved", "sound");
+}
+
+void Backend::setDefaultInput(const QString &name) {
+    m_defaultSource = name;
+    m_audioInputs = parseAudioDevices(m_rawSourcesJson, m_defaultSource, true);
+    emit soundChanged();
+    runAction("pactl", {"set-default-source", name}, "saved", "sound");
+}
+
+void Backend::switchAudioOutput() {
+    runAction("omarchy", {"audio", "output", "switch"}, "saved", "sound");
+}
+
+void Backend::setBrightness(int percent) {
+    const int clamped = std::clamp(percent, 5, 100);
+    m_brightness = clamped;
+    emit displayChanged();
+    runAction("brightnessctl", {"set", QString::number(clamped) + "%"}, "", "display");
+}
+
+void Backend::setTextSize(int size) {
+    const int clamped = std::clamp(size, 9, 20);
+    m_textSize = clamped;
+    emit displayChanged();
+    runAction("omarchy", {"display", "text", "size", QString::number(clamped)}, "saved", "display");
+}
+
+void Backend::resetTextSize() {
+    m_textSize = 12;
+    emit displayChanged();
+    runAction("omarchy", {"display", "text", "size", "reset"}, "saved", "display");
+}
+
+void Backend::setNightLightEnabled(bool enabled) {
+    if (enabled == m_nightLightEnabled)
+        return;
+    m_nightLightEnabled = enabled;
+    emit displayChanged();
+    runAction("omarchy", {"toggle", "nightlight"}, "saved", "display");
+}
+
+void Backend::setMonitorScale(const QString &monitor, double scale) {
+    runAction("omarchy",
+              {"hyprland", "monitor", "scaling", "--monitor", monitor, QString::number(scale, 'f', 2)},
+              "saved", "display");
+}
+
+void Backend::setMonitorRotation(const QString &monitor, int degrees) {
+    runAction("omarchy",
+              {"hyprland", "monitor", "rotate", "--monitor", monitor, QString::number(degrees)},
+              "saved", "display");
+}
+
+void Backend::setTheme(const QString &name) {
+    if (name.isEmpty())
+        return;
+    m_currentTheme = name;
+    emit appearanceChanged();
+    runAction("omarchy", {"theme", "set", name}, "themeApplied", "appearance", 20000);
+}
+
+void Backend::nextWallpaper() {
+    runAction("omarchy", {"theme", "bg", "next"}, "wallpaperChanged", "");
+}
+
+void Backend::setWindowCorners(const QString &mode) {
+    m_windowCorners = mode;
+    emit appearanceChanged();
+    runAction("omarchy", {"hyprland", "corners", mode}, "saved", "appearance");
+}
+
+void Backend::setWindowTransparency(const QString &mode) {
+    m_windowTransparency = mode;
+    emit appearanceChanged();
+    runAction("omarchy", {"hyprland", "window", "transparency", mode}, "saved", "appearance");
+}
+
+void Backend::setAnimationsEnabled(bool enabled) {
+    m_animationsEnabled = enabled;
+    emit appearanceChanged();
+    runAction("omarchy", {"toggle", "animations", enabled ? "on" : "off"}, "saved", "appearance");
+}
+
+void Backend::setFont(const QString &font) {
+    if (font.isEmpty())
+        return;
+    m_currentFont = font;
+    emit appearanceChanged();
+    runAction("omarchy", {"font", "set", font}, "saved", "appearance");
+}
+
+void Backend::setIconSet(const QString &iconSet) {
+    if (iconSet.isEmpty())
+        return;
+    m_currentIconSet = iconSet;
+    emit appearanceChanged();
+    runAction("omarchy", {"icons", "set", iconSet}, "saved", "appearance");
+}
+
+void Backend::setBarVisible(bool visible) {
+    m_barVisible = visible;
+    emit shellChanged();
+    // `omarchy toggle bar on` hides the bar; `off` shows it.
+    runAction("omarchy", {"toggle", "bar", visible ? "off" : "on"}, "saved", "shell");
+}
+
+void Backend::setBarPosition(const QString &position) {
+    m_barPosition = position;
+    emit shellChanged();
+    runAction("omarchy", {"bar", "position", position}, "saved", "shell");
+}
+
+void Backend::setBarBackground(const QString &background) {
+    m_barBackground = background;
+    emit shellChanged();
+    runAction("omarchy", {"bar", "background", background}, "saved", "shell");
+}
+
+void Backend::setDockPosition(const QString &position) {
+    m_dockPosition = position;
+    emit shellChanged();
+    runAction("omarchy", {"dock", "position", position}, "saved", "shell");
+}
+
+void Backend::setDockVisibility(const QString &visibility) {
+    m_dockVisibility = visibility;
+    emit shellChanged();
+    runAction("omarchy", {"dock", "visibility", visibility}, "saved", "shell");
+}
+
+void Backend::setFullscreenDesktop(bool enabled) {
+    m_fullscreenDesktop = enabled;
+    emit shellChanged();
+    runAction("omarchy", {"toggle", "fullscreen-desktop", enabled ? "on" : "off"}, "saved", "shell");
+}
+
+void Backend::restartShell() {
+    runAction("omarchy", {"restart", "shell"}, "restarted", "shell");
+}
+
+void Backend::setDoNotDisturb(bool enabled) {
+    if (enabled == m_doNotDisturb)
+        return;
+    m_doNotDisturb = enabled;
+    emit notificationsChanged();
+    runAction("omarchy", {"toggle", "notification", "silencing"}, "saved", "notifications");
+}
+
+void Backend::setScreensaverEnabled(bool enabled) {
+    if (enabled == m_screensaverEnabled)
+        return;
+    m_screensaverEnabled = enabled;
+    emit notificationsChanged();
+    runAction("omarchy", {"toggle", "screensaver"}, "saved", "notifications");
+}
+
+void Backend::setCrashCaptureEnabled(bool enabled) {
+    if (enabled == m_crashCaptureEnabled)
+        return;
+    m_crashCaptureEnabled = enabled;
+    emit notificationsChanged();
+    runAction("omarchy", {"toggle", "crash-capture"}, "saved", "notifications");
+}
+
+void Backend::setPowerProfile(const QString &profile) {
+    m_powerProfile = profile;
+    emit powerChanged();
+    runAction("omarchy", {"powerprofiles", "set", "autodetect", profile}, "saved", "power");
+}
+
+void Backend::setStayAwake(bool enabled) {
+    m_stayAwake = enabled;
+    emit powerChanged();
+    runAction("omarchy", {"toggle", "idle", enabled ? "stay-awake" : "allow-idle"}, "saved", "power");
+}
+
+void Backend::setSuspendEnabled(bool enabled) {
+    if (enabled == m_suspendEnabled)
+        return;
+    m_suspendEnabled = enabled;
+    emit powerChanged();
+    runAction("omarchy", {"toggle", "suspend"}, "saved", "power");
+}
+
+void Backend::setIdleTimers(int screensaverSeconds, int lockSeconds) {
+    screensaverSeconds = std::max(0, screensaverSeconds);
+    lockSeconds = std::max(0, lockSeconds);
+
+    QJsonObject root;
+    if (QFile existing(m_paths.shellJson); existing.open(QIODevice::ReadOnly)) {
+        const QJsonDocument parsed = QJsonDocument::fromJson(existing.readAll());
+        if (parsed.isObject())
+            root = parsed.object();
+    }
+    QJsonObject idle = root.value("idle").toObject();
+    idle["screensaver"] = screensaverSeconds;
+    idle["lock"] = lockSeconds;
+    root["idle"] = idle;
+
+    QDir().mkpath(QFileInfo(m_paths.shellJson).absolutePath());
+    // Save atomically without truncating the existing config on failure.
+    QSaveFile out(m_paths.shellJson);
+    out.setDirectWriteFallback(false);
+    if (!out.open(QIODevice::WriteOnly)) {
+        setStatus("actionFailed", out.errorString(), true);
+        return;
+    }
+    out.write(QJsonDocument(root).toJson(QJsonDocument::Indented));
+    if (!out.commit()) {
+        setStatus("actionFailed", out.errorString(), true);
+        return;
+    }
+
+    m_idleScreensaverSeconds = screensaverSeconds;
+    m_idleLockSeconds = lockSeconds;
+    emit powerChanged();
+    setStatus("saved", {}, false);
+}
+
+void Backend::setTouchpadEnabled(bool enabled) {
+    m_touchpadEnabled = enabled;
+    emit inputChanged();
+    runAction("omarchy", {"device", "touchpad", enabled ? "on" : "off"}, "saved", "input");
+}
+
+void Backend::setTouchscreenEnabled(bool enabled) {
+    m_touchscreenEnabled = enabled;
+    emit inputChanged();
+    runAction("omarchy", {"device", "touchscreen", enabled ? "on" : "off"}, "saved", "input");
+}
+
+void Backend::setKeyboardTopRow(const QString &mode) {
+    m_keyboardTopRow = mode;
+    emit inputChanged();
+    runAction("omarchy", {"device", "keyboard", "toprow", mode}, "saved", "input");
+}
+
+void Backend::setLanguage(const QString &code) {
+    if (code.isEmpty())
+        return;
+    m_currentLanguage = code;
+    emit languageChanged();
+    runAction("omarchy", {"language", code}, "saved", "language");
+}
+
+void Backend::setRegionFormat(const QString &code) {
+    if (code.isEmpty())
+        return;
+    m_regionFormat = code;
+    emit languageChanged();
+    runAction("omarchy", {"region", "formats", code}, "saved", "language");
+}
+
+void Backend::setDefaultBrowser(const QString &browser) {
+    m_defaultBrowser = browser;
+    emit defaultsChanged();
+    runAction("omarchy", {"default", "browser", browser}, "saved", "defaults", 30000);
+}
+
+void Backend::setDefaultTerminal(const QString &terminal) {
+    m_defaultTerminal = terminal;
+    emit defaultsChanged();
+    runAction("omarchy", {"default", "terminal", terminal}, "saved", "defaults");
+}
+
+void Backend::setDefaultEditor(const QString &editor) {
+    m_defaultEditor = editor;
+    emit defaultsChanged();
+    runAction("omarchy", {"default", "editor", editor}, "saved", "defaults");
+}
+
+void Backend::setDefaultDictation(const QString &dictation) {
+    m_defaultDictation = dictation;
+    emit defaultsChanged();
+    runAction("omarchy", {"default", "dictation", dictation}, "saved", "defaults");
+}
+
+void Backend::setDefaultAgent(const QString &agent) {
+    m_defaultAgent = agent;
+    emit defaultsChanged();
+    runAction("omarchy", {"default", "agent", agent}, "saved", "defaults");
+}
+
+void Backend::systemAction(const QString &action) {
+    if (action != "lock" && action != "logout" && action != "reboot" && action != "shutdown")
+        return;
+    runAction("omarchy", {"system", action}, "", "");
+}

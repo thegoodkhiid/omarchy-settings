@@ -1,0 +1,504 @@
+#pragma once
+
+#include <QFileSystemWatcher>
+#include <QObject>
+#include <QString>
+#include <QStringList>
+#include <QTimer>
+#include <QVariantList>
+
+#include "systemrunner.h"
+
+// Owns all system state and asynchronous actions for the Omarchy Settings app.
+// Every value rendered by QML is a Q_PROPERTY with a NOTIFY signal, and every
+// mutation runs asynchronously through SystemRunner so the UI never stalls.
+class Backend : public QObject {
+    Q_OBJECT
+
+    // Global state
+    Q_PROPERTY(bool busy READ busy NOTIFY busyChanged)
+    Q_PROPERTY(QString statusKey READ statusKey NOTIFY statusChanged)
+    Q_PROPERTY(QString statusDetail READ statusDetail NOTIFY statusChanged)
+    Q_PROPERTY(bool statusIsError READ statusIsError NOTIFY statusChanged)
+
+    // Wi-Fi & Network
+    Q_PROPERTY(bool wifiAvailable READ wifiAvailable NOTIFY networkChanged)
+    Q_PROPERTY(bool wifiEnabled READ wifiEnabled NOTIFY networkChanged)
+    Q_PROPERTY(bool scanningWifi READ scanningWifi NOTIFY networkChanged)
+    Q_PROPERTY(QString activeNetworkSummary READ activeNetworkSummary NOTIFY networkChanged)
+    Q_PROPERTY(QVariantList networkDevices READ networkDevices NOTIFY networkChanged)
+    Q_PROPERTY(QVariantList wifiNetworks READ wifiNetworks NOTIFY networkChanged)
+    Q_PROPERTY(QString dnsMode READ dnsMode NOTIFY networkChanged)
+    Q_PROPERTY(QString wifiBand READ wifiBand NOTIFY networkChanged)
+
+    // Bluetooth
+    Q_PROPERTY(bool bluetoothAvailable READ bluetoothAvailable NOTIFY bluetoothChanged)
+    Q_PROPERTY(bool bluetoothPowered READ bluetoothPowered NOTIFY bluetoothChanged)
+    Q_PROPERTY(bool bluetoothDiscoverable READ bluetoothDiscoverable NOTIFY bluetoothChanged)
+    Q_PROPERTY(QString bluetoothControllerName READ bluetoothControllerName NOTIFY bluetoothChanged)
+    Q_PROPERTY(QVariantList bluetoothDevices READ bluetoothDevices NOTIFY bluetoothChanged)
+
+    // Sound
+    Q_PROPERTY(bool audioAvailable READ audioAvailable NOTIFY soundChanged)
+    Q_PROPERTY(int outputVolume READ outputVolume NOTIFY soundChanged)
+    Q_PROPERTY(bool outputMuted READ outputMuted NOTIFY soundChanged)
+    Q_PROPERTY(int inputVolume READ inputVolume NOTIFY soundChanged)
+    Q_PROPERTY(bool inputMuted READ inputMuted NOTIFY soundChanged)
+    Q_PROPERTY(QString defaultSink READ defaultSink NOTIFY soundChanged)
+    Q_PROPERTY(QString defaultSource READ defaultSource NOTIFY soundChanged)
+    Q_PROPERTY(QVariantList audioOutputs READ audioOutputs NOTIFY soundChanged)
+    Q_PROPERTY(QVariantList audioInputs READ audioInputs NOTIFY soundChanged)
+
+    // Display
+    Q_PROPERTY(QVariantList monitors READ monitors NOTIFY displayChanged)
+    Q_PROPERTY(bool brightnessAvailable READ brightnessAvailable NOTIFY displayChanged)
+    Q_PROPERTY(int brightness READ brightness NOTIFY displayChanged)
+    Q_PROPERTY(int textSize READ textSize NOTIFY displayChanged)
+    Q_PROPERTY(bool nightLightEnabled READ nightLightEnabled NOTIFY displayChanged)
+
+    // Appearance
+    Q_PROPERTY(QString currentTheme READ currentTheme NOTIFY appearanceChanged)
+    Q_PROPERTY(QStringList availableThemes READ availableThemes NOTIFY appearanceChanged)
+    Q_PROPERTY(QString windowCorners READ windowCorners NOTIFY appearanceChanged)
+    Q_PROPERTY(QString windowTransparency READ windowTransparency NOTIFY appearanceChanged)
+    Q_PROPERTY(bool animationsEnabled READ animationsEnabled NOTIFY appearanceChanged)
+    Q_PROPERTY(QString currentFont READ currentFont NOTIFY appearanceChanged)
+    Q_PROPERTY(QStringList availableFonts READ availableFonts NOTIFY appearanceChanged)
+    Q_PROPERTY(QString currentIconSet READ currentIconSet NOTIFY appearanceChanged)
+    Q_PROPERTY(QStringList availableIconSets READ availableIconSets NOTIFY appearanceChanged)
+
+    // Desktop & Shell
+    Q_PROPERTY(bool barVisible READ barVisible NOTIFY shellChanged)
+    Q_PROPERTY(QString barPosition READ barPosition NOTIFY shellChanged)
+    Q_PROPERTY(QString barBackground READ barBackground NOTIFY shellChanged)
+    Q_PROPERTY(QString dockPosition READ dockPosition NOTIFY shellChanged)
+    Q_PROPERTY(QString dockVisibility READ dockVisibility NOTIFY shellChanged)
+    Q_PROPERTY(bool fullscreenDesktop READ fullscreenDesktop NOTIFY shellChanged)
+
+    // Notifications & Focus
+    Q_PROPERTY(bool doNotDisturb READ doNotDisturb NOTIFY notificationsChanged)
+    Q_PROPERTY(bool screensaverEnabled READ screensaverEnabled NOTIFY notificationsChanged)
+    Q_PROPERTY(bool crashCaptureEnabled READ crashCaptureEnabled NOTIFY notificationsChanged)
+
+    // Power & Battery
+    Q_PROPERTY(bool hasBattery READ hasBattery NOTIFY powerChanged)
+    Q_PROPERTY(int batteryPercent READ batteryPercent NOTIFY powerChanged)
+    Q_PROPERTY(QString batteryStatus READ batteryStatus NOTIFY powerChanged)
+    Q_PROPERTY(bool onAcPower READ onAcPower NOTIFY powerChanged)
+    Q_PROPERTY(QString powerProfile READ powerProfile NOTIFY powerChanged)
+    Q_PROPERTY(QStringList availablePowerProfiles READ availablePowerProfiles NOTIFY powerChanged)
+    Q_PROPERTY(bool stayAwake READ stayAwake NOTIFY powerChanged)
+    Q_PROPERTY(bool suspendEnabled READ suspendEnabled NOTIFY powerChanged)
+    Q_PROPERTY(int idleScreensaverSeconds READ idleScreensaverSeconds NOTIFY powerChanged)
+    Q_PROPERTY(int idleLockSeconds READ idleLockSeconds NOTIFY powerChanged)
+
+    // Input & Devices
+    Q_PROPERTY(bool touchpadEnabled READ touchpadEnabled NOTIFY inputChanged)
+    Q_PROPERTY(bool touchscreenEnabled READ touchscreenEnabled NOTIFY inputChanged)
+    Q_PROPERTY(QString keyboardTopRow READ keyboardTopRow NOTIFY inputChanged)
+
+    // Language & Region
+    Q_PROPERTY(QString currentLanguage READ currentLanguage NOTIFY languageChanged)
+    Q_PROPERTY(QVariantList availableLanguages READ availableLanguages NOTIFY languageChanged)
+    Q_PROPERTY(QString regionFormat READ regionFormat NOTIFY languageChanged)
+    Q_PROPERTY(QString timezone READ timezone NOTIFY languageChanged)
+    Q_PROPERTY(bool ntpEnabled READ ntpEnabled NOTIFY languageChanged)
+
+    // Default Apps
+    Q_PROPERTY(QString defaultBrowser READ defaultBrowser NOTIFY defaultsChanged)
+    Q_PROPERTY(QString defaultTerminal READ defaultTerminal NOTIFY defaultsChanged)
+    Q_PROPERTY(QString defaultEditor READ defaultEditor NOTIFY defaultsChanged)
+    Q_PROPERTY(QString defaultDictation READ defaultDictation NOTIFY defaultsChanged)
+    Q_PROPERTY(QString defaultAgent READ defaultAgent NOTIFY defaultsChanged)
+
+    // About & System
+    Q_PROPERTY(QString userName READ userName NOTIFY aboutChanged)
+    Q_PROPERTY(QString hostName READ hostName NOTIFY aboutChanged)
+    Q_PROPERTY(QString osName READ osName NOTIFY aboutChanged)
+    Q_PROPERTY(QString omarchyVersion READ omarchyVersion NOTIFY aboutChanged)
+    Q_PROPERTY(QString kernelVersion READ kernelVersion NOTIFY aboutChanged)
+    Q_PROPERTY(QString hardwareVendor READ hardwareVendor NOTIFY aboutChanged)
+    Q_PROPERTY(QString hardwareModel READ hardwareModel NOTIFY aboutChanged)
+    Q_PROPERTY(QString cpuModel READ cpuModel NOTIFY aboutChanged)
+    Q_PROPERTY(int cpuCores READ cpuCores NOTIFY aboutChanged)
+    Q_PROPERTY(QString gpuModel READ gpuModel NOTIFY aboutChanged)
+    Q_PROPERTY(double memoryTotalGb READ memoryTotalGb NOTIFY aboutChanged)
+    Q_PROPERTY(double memoryUsedGb READ memoryUsedGb NOTIFY aboutChanged)
+    Q_PROPERTY(double diskTotalGb READ diskTotalGb NOTIFY aboutChanged)
+    Q_PROPERTY(double diskUsedGb READ diskUsedGb NOTIFY aboutChanged)
+    Q_PROPERTY(qint64 uptimeSeconds READ uptimeSeconds NOTIFY aboutChanged)
+
+public:
+    struct Paths {
+        QString shellJson;
+        QString togglesDir;
+        QString powerSupplyDir;
+        QString procMeminfo;
+        QString procUptime;
+        QString procCpuinfo;
+        QString themeCurrentDir;
+
+        static Paths defaults();
+    };
+
+    explicit Backend(QObject *parent = nullptr);
+    Backend(SystemRunner *runner, const Paths &paths, bool autoRefresh = true, QObject *parent = nullptr);
+
+    // Getters
+    bool busy() const { return m_pendingOps > 0; }
+    QString statusKey() const { return m_statusKey; }
+    QString statusDetail() const { return m_statusDetail; }
+    bool statusIsError() const { return m_statusIsError; }
+
+    bool wifiAvailable() const { return m_wifiAvailable; }
+    bool wifiEnabled() const { return m_wifiEnabled; }
+    bool scanningWifi() const { return m_scanningWifi; }
+    QString activeNetworkSummary() const { return m_activeNetworkSummary; }
+    QVariantList networkDevices() const { return m_networkDevices; }
+    QVariantList wifiNetworks() const { return m_wifiNetworks; }
+    QString dnsMode() const { return m_dnsMode; }
+    QString wifiBand() const { return m_wifiBand; }
+
+    bool bluetoothAvailable() const { return m_bluetoothAvailable; }
+    bool bluetoothPowered() const { return m_bluetoothPowered; }
+    bool bluetoothDiscoverable() const { return m_bluetoothDiscoverable; }
+    QString bluetoothControllerName() const { return m_bluetoothControllerName; }
+    QVariantList bluetoothDevices() const { return m_bluetoothDevices; }
+
+    bool audioAvailable() const { return m_audioAvailable; }
+    int outputVolume() const { return m_outputVolume; }
+    bool outputMuted() const { return m_outputMuted; }
+    int inputVolume() const { return m_inputVolume; }
+    bool inputMuted() const { return m_inputMuted; }
+    QString defaultSink() const { return m_defaultSink; }
+    QString defaultSource() const { return m_defaultSource; }
+    QVariantList audioOutputs() const { return m_audioOutputs; }
+    QVariantList audioInputs() const { return m_audioInputs; }
+
+    QVariantList monitors() const { return m_monitors; }
+    bool brightnessAvailable() const { return m_brightnessAvailable; }
+    int brightness() const { return m_brightness; }
+    int textSize() const { return m_textSize; }
+    bool nightLightEnabled() const { return m_nightLightEnabled; }
+
+    QString currentTheme() const { return m_currentTheme; }
+    QStringList availableThemes() const { return m_availableThemes; }
+    QString windowCorners() const { return m_windowCorners; }
+    QString windowTransparency() const { return m_windowTransparency; }
+    bool animationsEnabled() const { return m_animationsEnabled; }
+    QString currentFont() const { return m_currentFont; }
+    QStringList availableFonts() const { return m_availableFonts; }
+    QString currentIconSet() const { return m_currentIconSet; }
+    QStringList availableIconSets() const { return m_availableIconSets; }
+
+    bool barVisible() const { return m_barVisible; }
+    QString barPosition() const { return m_barPosition; }
+    QString barBackground() const { return m_barBackground; }
+    QString dockPosition() const { return m_dockPosition; }
+    QString dockVisibility() const { return m_dockVisibility; }
+    bool fullscreenDesktop() const { return m_fullscreenDesktop; }
+
+    bool doNotDisturb() const { return m_doNotDisturb; }
+    bool screensaverEnabled() const { return m_screensaverEnabled; }
+    bool crashCaptureEnabled() const { return m_crashCaptureEnabled; }
+
+    bool hasBattery() const { return m_hasBattery; }
+    int batteryPercent() const { return m_batteryPercent; }
+    QString batteryStatus() const { return m_batteryStatus; }
+    bool onAcPower() const { return m_onAcPower; }
+    QString powerProfile() const { return m_powerProfile; }
+    QStringList availablePowerProfiles() const { return m_availablePowerProfiles; }
+    bool stayAwake() const { return m_stayAwake; }
+    bool suspendEnabled() const { return m_suspendEnabled; }
+    int idleScreensaverSeconds() const { return m_idleScreensaverSeconds; }
+    int idleLockSeconds() const { return m_idleLockSeconds; }
+
+    bool touchpadEnabled() const { return m_touchpadEnabled; }
+    bool touchscreenEnabled() const { return m_touchscreenEnabled; }
+    QString keyboardTopRow() const { return m_keyboardTopRow; }
+
+    QString currentLanguage() const { return m_currentLanguage; }
+    QVariantList availableLanguages() const { return m_availableLanguages; }
+    QString regionFormat() const { return m_regionFormat; }
+    QString timezone() const { return m_timezone; }
+    bool ntpEnabled() const { return m_ntpEnabled; }
+
+    QString defaultBrowser() const { return m_defaultBrowser; }
+    QString defaultTerminal() const { return m_defaultTerminal; }
+    QString defaultEditor() const { return m_defaultEditor; }
+    QString defaultDictation() const { return m_defaultDictation; }
+    QString defaultAgent() const { return m_defaultAgent; }
+
+    QString userName() const { return m_userName; }
+    QString hostName() const { return m_hostName; }
+    QString osName() const { return m_osName; }
+    QString omarchyVersion() const { return m_omarchyVersion; }
+    QString kernelVersion() const { return m_kernelVersion; }
+    QString hardwareVendor() const { return m_hardwareVendor; }
+    QString hardwareModel() const { return m_hardwareModel; }
+    QString cpuModel() const { return m_cpuModel; }
+    int cpuCores() const { return m_cpuCores; }
+    QString gpuModel() const { return m_gpuModel; }
+    double memoryTotalGb() const { return m_memoryTotalGb; }
+    double memoryUsedGb() const { return m_memoryUsedGb; }
+    double diskTotalGb() const { return m_diskTotalGb; }
+    double diskUsedGb() const { return m_diskUsedGb; }
+    qint64 uptimeSeconds() const { return m_uptimeSeconds; }
+
+    // Invokable actions
+    Q_INVOKABLE void dismissStatus();
+    Q_INVOKABLE void refreshAll();
+    Q_INVOKABLE void refreshSection(const QString &sectionId);
+
+    // Network
+    Q_INVOKABLE void setWifiEnabled(bool enabled);
+    Q_INVOKABLE void scanWifi();
+    Q_INVOKABLE void connectWifi(const QString &ssid, const QString &password = {});
+    Q_INVOKABLE void disconnectDevice(const QString &device);
+    Q_INVOKABLE void setDnsMode(const QString &mode);
+    Q_INVOKABLE void setWifiBand(const QString &band);
+    Q_INVOKABLE void restartService(const QString &service);
+
+    // Bluetooth
+    Q_INVOKABLE void setBluetoothPowered(bool enabled);
+    Q_INVOKABLE void setBluetoothDiscoverable(bool enabled);
+    Q_INVOKABLE void connectBluetoothDevice(const QString &address);
+    Q_INVOKABLE void disconnectBluetoothDevice(const QString &address);
+
+    // Sound
+    Q_INVOKABLE void setOutputVolume(int percent);
+    Q_INVOKABLE void setOutputMuted(bool muted);
+    Q_INVOKABLE void setInputVolume(int percent);
+    Q_INVOKABLE void setInputMuted(bool muted);
+    Q_INVOKABLE void setDefaultOutput(const QString &name);
+    Q_INVOKABLE void setDefaultInput(const QString &name);
+    Q_INVOKABLE void switchAudioOutput();
+
+    // Display
+    Q_INVOKABLE void setBrightness(int percent);
+    Q_INVOKABLE void setTextSize(int size);
+    Q_INVOKABLE void resetTextSize();
+    Q_INVOKABLE void setNightLightEnabled(bool enabled);
+    Q_INVOKABLE void setMonitorScale(const QString &monitor, double scale);
+    Q_INVOKABLE void setMonitorRotation(const QString &monitor, int degrees);
+
+    // Appearance
+    Q_INVOKABLE void setTheme(const QString &name);
+    Q_INVOKABLE void nextWallpaper();
+    Q_INVOKABLE void setWindowCorners(const QString &mode);
+    Q_INVOKABLE void setWindowTransparency(const QString &mode);
+    Q_INVOKABLE void setAnimationsEnabled(bool enabled);
+    Q_INVOKABLE void setFont(const QString &font);
+    Q_INVOKABLE void setIconSet(const QString &iconSet);
+
+    // Desktop & Shell
+    Q_INVOKABLE void setBarVisible(bool visible);
+    Q_INVOKABLE void setBarPosition(const QString &position);
+    Q_INVOKABLE void setBarBackground(const QString &background);
+    Q_INVOKABLE void setDockPosition(const QString &position);
+    Q_INVOKABLE void setDockVisibility(const QString &visibility);
+    Q_INVOKABLE void setFullscreenDesktop(bool enabled);
+    Q_INVOKABLE void restartShell();
+
+    // Notifications & Focus
+    Q_INVOKABLE void setDoNotDisturb(bool enabled);
+    Q_INVOKABLE void setScreensaverEnabled(bool enabled);
+    Q_INVOKABLE void setCrashCaptureEnabled(bool enabled);
+
+    // Power & Battery
+    Q_INVOKABLE void setPowerProfile(const QString &profile);
+    Q_INVOKABLE void setStayAwake(bool enabled);
+    Q_INVOKABLE void setSuspendEnabled(bool enabled);
+    Q_INVOKABLE void setIdleTimers(int screensaverSeconds, int lockSeconds);
+
+    // Input & Devices
+    Q_INVOKABLE void setTouchpadEnabled(bool enabled);
+    Q_INVOKABLE void setTouchscreenEnabled(bool enabled);
+    Q_INVOKABLE void setKeyboardTopRow(const QString &mode);
+
+    // Language & Region
+    Q_INVOKABLE void setLanguage(const QString &code);
+    Q_INVOKABLE void setRegionFormat(const QString &code);
+
+    // Default Apps
+    Q_INVOKABLE void setDefaultBrowser(const QString &browser);
+    Q_INVOKABLE void setDefaultTerminal(const QString &terminal);
+    Q_INVOKABLE void setDefaultEditor(const QString &editor);
+    Q_INVOKABLE void setDefaultDictation(const QString &dictation);
+    Q_INVOKABLE void setDefaultAgent(const QString &agent);
+
+    // System Power Actions
+    Q_INVOKABLE void systemAction(const QString &action);
+
+    // Pure parsing helpers exposed for thorough unit testing
+    static QStringList splitNmcliLine(const QString &line);
+    static QVariantList parseWifiList(const QString &output);
+    static QVariantList parseNetworkDevices(const QString &output);
+    static QVariantList parseAudioDevices(const QString &jsonOutput, const QString &defaultName, bool skipMonitors);
+    static bool parseWpctlVolume(const QString &output, int *percent, bool *muted);
+    static QVariantList parseMonitors(const QString &jsonOutput);
+
+signals:
+    void busyChanged();
+    void statusChanged();
+    void networkChanged();
+    void bluetoothChanged();
+    void soundChanged();
+    void displayChanged();
+    void appearanceChanged();
+    void shellChanged();
+    void notificationsChanged();
+    void powerChanged();
+    void inputChanged();
+    void languageChanged();
+    void defaultsChanged();
+    void aboutChanged();
+
+private:
+    void initWatchers();
+    void rearmWatchers();
+    void runQuery(const QString &program, const QStringList &args, SystemRunner::Callback callback, int timeoutMs = 10000);
+    void runAction(const QString &program, const QStringList &args, const QString &successKey,
+                   const QString &refreshTarget, int timeoutMs = 15000);
+    void setStatus(const QString &key, const QString &detail, bool isError);
+
+    void refreshNetwork(bool rescanWifi = false);
+    void refreshBluetooth();
+    void refreshSound();
+    void refreshDisplay();
+    void refreshAppearance();
+    void refreshShell();
+    void refreshNotifications();
+    void refreshPower();
+    void refreshInput();
+    void refreshLanguage();
+    void refreshDefaults();
+    void refreshAbout();
+    void readLocalToggles();
+    void readBatteryInfo();
+    void readIdleTimers();
+    void readProcStats();
+    void rebuildBluetoothDevices();
+
+    SystemRunner *m_runner = nullptr;
+    Paths m_paths;
+    QFileSystemWatcher m_watcher;
+    QTimer m_watchDebounce;
+    QTimer m_statusTimer;
+
+    int m_pendingOps = 0;
+    QString m_statusKey;
+    QString m_statusDetail;
+    bool m_statusIsError = false;
+
+    // Network
+    bool m_wifiAvailable = false;
+    bool m_wifiEnabled = false;
+    bool m_scanningWifi = false;
+    QString m_activeNetworkSummary;
+    QVariantList m_networkDevices;
+    QVariantList m_wifiNetworks;
+    QString m_dnsMode = "DHCP";
+    QString m_wifiBand = "auto";
+
+    // Bluetooth
+    bool m_bluetoothAvailable = false;
+    bool m_bluetoothPowered = false;
+    bool m_bluetoothDiscoverable = false;
+    QString m_bluetoothControllerName;
+    QVariantMap m_pairedBt;
+    QSet<QString> m_connectedBt;
+    QVariantList m_bluetoothDevices;
+
+    // Sound
+    bool m_audioAvailable = false;
+    int m_outputVolume = 50;
+    bool m_outputMuted = false;
+    int m_inputVolume = 50;
+    bool m_inputMuted = false;
+    QString m_defaultSink;
+    QString m_defaultSource;
+    QString m_rawSinksJson;
+    QString m_rawSourcesJson;
+    QVariantList m_audioOutputs;
+    QVariantList m_audioInputs;
+
+    // Display
+    QVariantList m_monitors;
+    bool m_brightnessAvailable = false;
+    int m_brightness = 100;
+    int m_textSize = 12;
+    bool m_nightLightEnabled = false;
+
+    // Appearance
+    QString m_currentTheme;
+    QStringList m_availableThemes;
+    QString m_windowCorners = "rounded";
+    QString m_windowTransparency = "opaque";
+    bool m_animationsEnabled = true;
+    QString m_currentFont;
+    QStringList m_availableFonts;
+    QString m_currentIconSet;
+    QStringList m_availableIconSets;
+
+    // Desktop & Shell
+    bool m_barVisible = true;
+    QString m_barPosition = "top";
+    QString m_barBackground = "opaque";
+    QString m_dockPosition = "bottom";
+    QString m_dockVisibility = "first-app";
+    bool m_fullscreenDesktop = false;
+
+    // Notifications & Focus
+    bool m_doNotDisturb = false;
+    bool m_screensaverEnabled = true;
+    bool m_crashCaptureEnabled = true;
+
+    // Power & Battery
+    bool m_hasBattery = false;
+    int m_batteryPercent = 0;
+    QString m_batteryStatus;
+    bool m_onAcPower = false;
+    QString m_powerProfile = "balanced";
+    QStringList m_availablePowerProfiles;
+    bool m_stayAwake = false;
+    bool m_suspendEnabled = true;
+    int m_idleScreensaverSeconds = 300;
+    int m_idleLockSeconds = 600;
+
+    // Input & Devices
+    bool m_touchpadEnabled = true;
+    bool m_touchscreenEnabled = true;
+    QString m_keyboardTopRow = "unsupported";
+
+    // Language & Region
+    QString m_currentLanguage = "en";
+    QVariantList m_availableLanguages;
+    QString m_regionFormat = "default";
+    QString m_timezone;
+    bool m_ntpEnabled = true;
+
+    // Default Apps
+    QString m_defaultBrowser;
+    QString m_defaultTerminal;
+    QString m_defaultEditor;
+    QString m_defaultDictation;
+    QString m_defaultAgent;
+
+    // About & System
+    QString m_userName;
+    QString m_hostName;
+    QString m_osName = "Omarchy";
+    QString m_omarchyVersion;
+    QString m_kernelVersion;
+    QString m_hardwareVendor;
+    QString m_hardwareModel;
+    QString m_cpuModel;
+    int m_cpuCores = 0;
+    QString m_gpuModel;
+    double m_memoryTotalGb = 0.0;
+    double m_memoryUsedGb = 0.0;
+    double m_diskTotalGb = 0.0;
+    double m_diskUsedGb = 0.0;
+    qint64 m_uptimeSeconds = 0;
+};

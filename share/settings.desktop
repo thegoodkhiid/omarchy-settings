@@ -1,0 +1,14 @@
+[Desktop Entry]
+Type=Application
+Name=Settings
+Name[da]=Indstillinger
+Name[ar]=الإعدادات
+Comment=Configure your Omarchy desktop, hardware, appearance, and system preferences
+Comment[da]=Konfigurer dit Omarchy-skrivebord, hardware, udseende og systemindstillinger
+Comment[ar]=اضبط سطح مكتب أومارشي والأجهزة والمظهر وتفضيلات النظام
+Exec=settings
+Icon=settings
+Terminal=false
+Categories=Settings;System;DesktopSettings;
+Keywords=settings;preferences;control;panel;wifi;bluetooth;sound;display;theme;power;about;
+StartupWMClass=settings
