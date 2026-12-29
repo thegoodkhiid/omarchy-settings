@@ -707,13 +707,20 @@ ApplicationWindow {
                     // Scrollable page body
                     Flickable {
                         id: pageScroll
+                        objectName: "pageScroll"
+                        readonly property Item activePage: pageStack.itemAt(win.currentPage)
                         Layout.fillWidth: true
                         Layout.fillHeight: true
                         clip: true
                         contentWidth: width
-                        contentHeight: pageStack.implicitHeight + 52
+                        contentHeight: (activePage ? activePage.implicitHeight : 0) + 48
                         boundsBehavior: Flickable.StopAtBounds
                         ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
+                        onContentHeightChanged: {
+                            const maxY = Math.max(0, contentHeight - height)
+                            if (contentY > maxY)
+                                contentY = maxY
+                        }
 
                         StackLayout {
                             id: pageStack
@@ -721,6 +728,7 @@ ApplicationWindow {
                             anchors.topMargin: 20
                             anchors.horizontalCenter: parent.horizontalCenter
                             width: Math.min(pageScroll.width - 56, 800)
+                            height: pageScroll.activePage ? pageScroll.activePage.implicitHeight : 0
                             currentIndex: win.currentPage
 
                             NetworkPage {

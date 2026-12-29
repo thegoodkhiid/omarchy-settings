@@ -1094,6 +1094,17 @@ private slots:
         QCOMPARE(pageTitle->property("text").toString(), QString("Apps & Plugins"));
         QTest::keyClick(window, Qt::Key_Escape);
 
+        // Short pages size the scroll area to their own height, not the tallest hidden page.
+        QTest::keyClick(window, '/');
+        for (const char ch : QByteArray("disturb"))
+            QTest::keyClick(window, ch);
+        QCOMPARE(pageTitle->property("text").toString(), QString("Notifications & Focus"));
+        auto *scroll = item(window->contentItem(), "pageScroll");
+        QVERIFY(scroll);
+        QTRY_VERIFY(scroll->property("contentHeight").toReal() > 100
+                    && scroll->property("contentHeight").toReal() < scroll->height());
+        QTest::keyClick(window, Qt::Key_Escape);
+
         QTest::keyClick(window, '/');
         for (const char ch : QByteArray("password"))
             QTest::keyClick(window, ch);
