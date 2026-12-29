@@ -169,7 +169,7 @@ public:
                               "brightnessctl", "powerprofilesctl", "omarchy", "omarchy-shell",
                               "omarchy-hyprland-animations-off", "timedatectl", "hostnamectl", "lspci",
                               "checkupdates", "omarchy-launch-floating-terminal-with-presentation",
-                              "gtk-launch", "pkexec"};
+                              "gtk-launch", "pkexec", "lsblk", "ps", "kill", "udisksctl"};
     QHash<QString, Result> responses;
     QStringList calls;
     QList<QPair<QString, QByteArray>> stdinCalls;
@@ -253,6 +253,8 @@ Backend::Paths tempPaths(const QTemporaryDir &dir) {
     p.etcPasswd = dir.filePath("etc/passwd");
     p.etcGroup = dir.filePath("etc/group");
     p.userFaceFile = dir.filePath("home/face.png");
+    p.hyprBindingsLua = dir.filePath("config/hypr/bindings.lua");
+    p.procLoadavg = dir.filePath("proc/loadavg");
     return p;
 }
 
@@ -263,7 +265,8 @@ void seedFakeSystem(FakeSystemRunner &runner, const Backend::Paths &paths) {
     write(paths.powerSupplyDir + "/BAT1/status", "Charging\n");
     write(paths.powerSupplyDir + "/ADP1/type", "Mains\n");
     write(paths.powerSupplyDir + "/ADP1/online", "1\n");
-    write(paths.procMeminfo, "MemTotal:       16777216 kB\nMemAvailable:    8388608 kB\n");
+    write(paths.procMeminfo, "MemTotal:       16777216 kB\nMemAvailable:    8388608 kB\nSwapTotal:       4194304 kB\nSwapFree:        3145728 kB\n");
+    write(paths.procLoadavg, "1.25 0.90 0.72 2/500 1234\n");
     write(paths.procUptime, "7320.50 1000.00\n");
     write(paths.procCpuinfo, "processor\t: 0\nmodel name\t: Demo Core CPU\nprocessor\t: 1\n");
 
@@ -287,7 +290,8 @@ void seedFakeSystem(FakeSystemRunner &runner, const Backend::Paths &paths) {
                 R"([{"name":"alsa_speaker.monitor","description":"Monitor"},{"name":"alsa_mic","description":"Built-in Microphone"}])");
 
     runner.stub("hyprctl", {"monitors", "all", "-j"},
-                R"([{"id":0,"name":"eDP-1","description":"Built-in Panel","width":2560,"height":1600,"refreshRate":120.0,"scale":1.5,"transform":0,"focused":true,"vrr":false,"disabled":false,"mirrorOf":"none"},{"id":1,"name":"HDMI-A-1","description":"Studio Display","width":2560,"height":1440,"refreshRate":144.0,"scale":1.0,"transform":0,"focused":false,"vrr":false,"disabled":false,"mirrorOf":"none"}])");
+                R"([{"id":0,"name":"eDP-1","description":"Built-in Panel","width":2560,"height":1600,"refreshRate":120.0,"scale":1.5,"transform":0,"focused":true,"vrr":false,"disabled":false,"mirrorOf":"none","availableModes":["2560x1600@120.00Hz","2560x1600@60.00Hz"]},{"id":1,"name":"HDMI-A-1","description":"Studio Display","width":2560,"height":1440,"refreshRate":144.0,"scale":1.0,"transform":0,"focused":false,"vrr":false,"disabled":false,"mirrorOf":"none","availableModes":["2560x1440@144.00Hz","2560x1440@60.00Hz"],"hardwareDetails":{"vrrCapable":true,"hdr":true}}])");
+    runner.stub("hyprctl", {"-j", "getoption", "misc:vrr"}, R"({"int":2})");
     runner.stub("brightnessctl", {"-m", "info"}, "intel_backlight,backlight,750,75%,1000\n");
     runner.stub("omarchy", {"display", "text", "size"}, "text size: 13 px\n");
     runner.stub("omarchy", {"toggle", "nightlight", "--status"}, R"({"enabled":true,"temperature":4000})");
@@ -320,6 +324,33 @@ void seedFakeSystem(FakeSystemRunner &runner, const Backend::Paths &paths) {
     runner.stub("hyprctl", {"-j", "getoption", "input:touchpad:natural_scroll"}, R"({"bool":true})");
     runner.stub("hyprctl", {"-j", "getoption", "input:touchpad:tap-to-click"}, R"({"bool":true})");
     runner.stub("hyprctl", {"-j", "getoption", "input:touchpad:disable_while_typing"}, R"({"bool":false})");
+    runner.stub("hyprctl", {"-j", "getoption", "input:kb_layout"}, R"({"str":"gb"})");
+    runner.stub("hyprctl", {"-j", "getoption", "input:kb_variant"}, R"({"str":""})");
+    runner.stub("hyprctl", {"-j", "getoption", "input:repeat_rate"}, R"({"int":45})");
+    runner.stub("hyprctl", {"-j", "getoption", "input:repeat_delay"}, R"({"int":225})");
+    runner.stub("omarchy", {"menu", "keybindings", "--print"},
+                "SUPER + K → Keybindings\nSUPER + RETURN → Terminal\n");
+
+    runner.stub("omarchy", {"hyprland", "workspace", "layout", "default"}, "scrolling\n");
+    runner.stub("hyprctl", {"-j", "getoption", "general:gaps_in"}, R"({"css":"6 6 6 6"})");
+    runner.stub("hyprctl", {"-j", "getoption", "general:gaps_out"}, R"({"css":"12 12 12 12"})");
+    runner.stub("hyprctl", {"-j", "getoption", "general:border_size"}, R"({"int":3})");
+    runner.stub("hyprctl", {"-j", "getoption", "decoration:rounding"}, R"({"int":8})");
+    runner.stub("hyprctl", {"-j", "getoption", "decoration:active_opacity"}, R"({"float":0.95})");
+    runner.stub("hyprctl", {"-j", "getoption", "decoration:inactive_opacity"}, R"({"float":0.85})");
+    runner.stub("hyprctl", {"-j", "getoption", "decoration:dim_inactive"}, R"({"bool":true})");
+    runner.stub("hyprctl", {"-j", "getoption", "decoration:blur:enabled"}, R"({"bool":true})");
+    runner.stub("hyprctl", {"-j", "getoption", "decoration:blur:size"}, R"({"int":10})");
+    runner.stub("hyprctl", {"-j", "getoption", "decoration:blur:passes"}, R"({"int":2})");
+    runner.stub("hyprctl", {"-j", "getoption", "decoration:shadow:enabled"}, R"({"bool":true})");
+    runner.stub("hyprctl", {"-j", "getoption", "decoration:shadow:range"}, R"({"int":20})");
+
+    runner.stub("lsblk", {"-J", "-b", "-o", "NAME,SIZE,TYPE,FSTYPE,MOUNTPOINT,MODEL,RM,TRAN"},
+                R"({"blockdevices":[{"name":"nvme0n1","size":500000000000,"type":"disk","model":"Demo NVMe","rm":false,"tran":"nvme","children":[{"name":"nvme0n1p1","size":500000000000,"type":"part","fstype":"btrfs","mountpoint":"/"}]},{"name":"sda","size":64000000000,"type":"disk","model":"USB Stick","rm":true,"tran":"usb","children":[{"name":"sda1","size":64000000000,"type":"part","fstype":"exfat","mountpoint":null}]}]})");
+    runner.stub("ps", {"-eo", "pid,pcpu,pmem,comm", "--no-headers", "--sort=-pcpu"},
+                "  101  12.4  2.1 Hyprland\n  202   4.2  5.8 firefox\n");
+    runner.stub("ps", {"-eo", "pid,pcpu,pmem,comm", "--no-headers", "--sort=-pmem"},
+                "  202   4.2  5.8 firefox\n  101  12.4  2.1 Hyprland\n");
 
     runner.stub("omarchy", {"language"}, "en\n");
     runner.stub("omarchy", {"language", "list"}, "English\ten\tEnglish\nDansk\tda\tDanish\n");
@@ -778,6 +809,78 @@ private slots:
         backend.updateThemes();
         QVERIFY(runner.calls.contains("omarchy theme update"));
         QCOMPARE(backend.statusKey(), QString("themesUpdated"));
+    }
+
+    void displayModesKeyboardWindowsAndStorage() {
+        QTemporaryDir dir;
+        FakeSystemRunner runner;
+        const Backend::Paths paths = tempPaths(dir);
+        seedFakeSystem(runner, paths);
+
+        Backend backend(&runner, paths, false);
+        backend.refreshAll();
+
+        // Display modes & VRR
+        QCOMPARE(backend.vrrMode(), 2);
+        const QVariantList modes = backend.monitors()[0].toMap().value("availableModes").toList();
+        QCOMPARE(modes.size(), 2);
+        QCOMPARE(modes[0].toMap().value("mode").toString(), QString("2560x1600@120"));
+        runner.calls.clear();
+        backend.setMonitorMode("eDP-1", "2560x1600@60");
+        QVERIFY(runner.calls.contains("omarchy hyprland monitor resolution --monitor eDP-1 2560x1600@60"));
+        backend.setVrrMode(1);
+        QVERIFY(runner.calls.contains("hyprctl keyword misc:vrr 1"));
+
+        // Keyboard layout, repeat & custom keybinding
+        QCOMPARE(backend.kbLayout(), QString("gb"));
+        QCOMPARE(backend.repeatRate(), 45);
+        QCOMPARE(backend.repeatDelay(), 225);
+        QCOMPARE(backend.keybindings().size(), 2);
+        runner.calls.clear();
+        backend.setKeyboardLayout("us,dk", "intl");
+        QVERIFY(runner.calls.contains("hyprctl keyword input:kb_layout us,dk"));
+        backend.addCustomKeybinding("SUPER + SHIFT + S", "Settings", "settings");
+        QVERIFY(runner.calls.contains("hyprctl reload"));
+        QFile bf(paths.hyprBindingsLua);
+        QVERIFY(bf.open(QIODevice::ReadOnly));
+        QVERIFY(QString::fromUtf8(bf.readAll()).contains("o.bind(\"SUPER + SHIFT + S\", \"Settings\", \"settings\")"));
+
+        // Windows & Effects (CSS gaps parsing, live keyword, atomic Lua persistence)
+        QCOMPARE(backend.workspaceLayout(), QString("scrolling"));
+        QCOMPARE(backend.gapsIn(), 6);
+        QCOMPARE(backend.gapsOut(), 12);
+        QCOMPARE(backend.borderSize(), 3);
+        QCOMPARE(backend.windowRounding(), 8);
+        QCOMPARE(backend.blurSize(), 10);
+        QCOMPARE(backend.blurPasses(), 2);
+        QCOMPARE(backend.shadowRange(), 20);
+        runner.calls.clear();
+        backend.setGapsIn(10);
+        QVERIFY(runner.calls.contains("hyprctl keyword general:gaps_in 10"));
+        backend.setBlurPasses(3);
+        QVERIFY(runner.calls.contains("hyprctl keyword decoration:blur:passes 3"));
+        const QString winLuaPath = paths.togglesDir + "/hypr/settings-windows.lua";
+        QVERIFY(QFileInfo::exists(winLuaPath));
+        backend.resetWindowsSettings();
+        QVERIFY(!QFileInfo::exists(winLuaPath));
+
+        // Storage & Processes
+        QCOMPARE(backend.blockDevices().size(), 2);
+        QCOMPARE(backend.blockDevices()[1].toMap().value("removable").toBool(), true);
+        QCOMPARE(backend.loadAverage(), QString("1.25 • 0.90 • 0.72"));
+        QCOMPARE(backend.runningProcesses().size(), 2);
+        QCOMPARE(backend.runningProcesses()[0].toMap().value("name").toString(), QString("Hyprland"));
+
+        runner.calls.clear();
+        backend.mountBlockDevice("sda1");
+        QVERIFY(runner.calls.contains("udisksctl mount -b /dev/sda1"));
+        backend.setProcessSortBy("mem");
+        QCOMPARE(backend.runningProcesses()[0].toMap().value("name").toString(), QString("firefox"));
+        backend.terminateProcess(202);
+        QVERIFY(runner.calls.contains("kill -TERM 202"));
+        backend.createSnapshot();
+        QVERIFY(runner.detachedCalls.contains(
+            "omarchy-launch-floating-terminal-with-presentation omarchy-snapshot create"));
     }
 
     void backendRefreshesAllDomainsFromRunnerAndFiles() {

@@ -270,6 +270,41 @@ ColumnLayout {
             }
 
             SettingsRow {
+                visible: modelData.availableModes && modelData.availableModes.length > 0
+                enabled: !isDisabled
+                opacity: isDisabled ? 0.45 : 1.0
+                title: qsTr("Resolution & Refresh Rate")
+                subtitle: qsTr("Choose a supported display mode and refresh rate.")
+
+                ComboBox {
+                    id: modeCombo
+                    implicitWidth: 220
+                    Material.roundedScale: theme.radius
+                    model: {
+                        let labels = []
+                        const modes = modelData.availableModes || []
+                        for (let i = 0; i < modes.length; ++i)
+                            labels.push(modes[i].label)
+                        return labels
+                    }
+                    currentIndex: {
+                        const modes = modelData.availableModes || []
+                        for (let i = 0; i < modes.length; ++i) {
+                            if (modes[i].mode === modelData.currentMode)
+                                return i
+                        }
+                        return 0
+                    }
+                    focusPolicy: Qt.NoFocus
+                    onActivated: function(idx) {
+                        const modes = modelData.availableModes || []
+                        if (idx >= 0 && idx < modes.length)
+                            backend.setMonitorMode(modelData.name, modes[idx].mode)
+                    }
+                }
+            }
+
+            SettingsRow {
                 enabled: !isDisabled
                 opacity: isDisabled ? 0.45 : 1.0
                 title: qsTr("Scale")
@@ -341,6 +376,21 @@ ColumnLayout {
                 checked: backend.nightLightEnabled
                 focusPolicy: Qt.NoFocus
                 onToggled: backend.setNightLightEnabled(checked)
+            }
+        }
+
+        SettingsRow {
+            title: qsTr("Variable Refresh Rate (VRR)")
+            subtitle: qsTr("Reduce screen tearing on adaptive-sync / FreeSync / G-Sync displays.")
+
+            SegmentedBar {
+                currentValue: String(backend.vrrMode)
+                options: [
+                    { value: "0", label: qsTr("Off") },
+                    { value: "2", label: qsTr("Fullscreen") },
+                    { value: "1", label: qsTr("Always") }
+                ]
+                onSelected: function(v) { backend.setVrrMode(Number(v)) }
             }
         }
     }

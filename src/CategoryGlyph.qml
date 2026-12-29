@@ -153,6 +153,18 @@ Rectangle {
                 ctx.beginPath()
                 ctx.arc(cx, cy + 8.5, 6.8, Math.PI * 1.18, Math.PI * 1.82)
                 ctx.stroke()
+            } else if (badge.iconName === "windows") {
+                ctx.strokeRect(cx - 7, cy - 6.5, 9.5, 8.5)
+                ctx.strokeRect(cx - 2.5, cy - 2, 9.5, 8.5)
+            } else if (badge.iconName === "storage") {
+                ctx.strokeRect(cx - 7, cy - 5.5, 14, 11)
+                ctx.beginPath()
+                ctx.moveTo(cx - 7, cy + 1.5)
+                ctx.lineTo(cx + 7, cy + 1.5)
+                ctx.stroke()
+                ctx.beginPath()
+                ctx.arc(cx + 3.8, cy + 3.5, 1.0, 0, Math.PI * 2)
+                ctx.fill()
             } else {
                 // about: info circle
                 ctx.beginPath()

@@ -94,6 +94,8 @@ Backend::Paths Backend::Paths::defaults() {
         "/etc/passwd",
         "/etc/group",
         home + "/.face",
+        home + "/.config/hypr/bindings.lua",
+        "/proc/loadavg",
     };
 }
 
@@ -295,6 +297,9 @@ void Backend::refreshAll() {
     refreshNotifications();
     refreshPower();
     refreshInput();
+    refreshWindows();
+    refreshStorage();
+    refreshProcesses();
     refreshLanguage();
     refreshDefaults();
     refreshApps();
@@ -322,7 +327,12 @@ void Backend::refreshSection(const QString &sectionId) {
         refreshPower();
     else if (sectionId == "input")
         refreshInput();
-    else if (sectionId == "language")
+    else if (sectionId == "windows")
+        refreshWindows();
+    else if (sectionId == "storage") {
+        refreshStorage();
+        refreshProcesses();
+    } else if (sectionId == "language")
         refreshLanguage();
     else if (sectionId == "defaults" || sectionId == "apps") {
         refreshDefaults();
@@ -480,19 +490,62 @@ QVariantList Backend::parseMonitors(const QString &jsonOutput) {
         const QJsonObject obj = val.toObject();
         const QString name = obj.value("name").toString();
         const QString mirrorOf = obj.value("mirrorOf").toString();
+        const int curWidth = obj.value("width").toInt();
+        const int curHeight = obj.value("height").toInt();
+        const int curRate = static_cast<int>(std::lround(obj.value("refreshRate").toDouble()));
+        const QJsonObject hw = obj.value("hardwareDetails").toObject();
+
+        // Parse availableModes (e.g. "2560x1440@239.76Hz") into unique, sorted options.
+        QVariantList modes;
+        QSet<QString> seenModes;
+        static const QRegularExpression modeRe("^(\\d+)x(\\d+)@([0-9.]+)Hz$");
+        for (const QJsonValue &mv : obj.value("availableModes").toArray()) {
+            const auto match = modeRe.match(mv.toString().trimmed());
+            if (!match.hasMatch())
+                continue;
+            const int mw = match.captured(1).toInt();
+            const int mh = match.captured(2).toInt();
+            const int mr = static_cast<int>(std::lround(match.captured(3).toDouble()));
+            const QString modeKey = QStringLiteral("%1x%2@%3").arg(mw).arg(mh).arg(mr);
+            if (seenModes.contains(modeKey))
+                continue;
+            seenModes.insert(modeKey);
+            QVariantMap entry;
+            entry["mode"] = modeKey;
+            entry["width"] = mw;
+            entry["height"] = mh;
+            entry["rate"] = mr;
+            entry["label"] = QStringLiteral("%1 × %2 @ %3 Hz").arg(mw).arg(mh).arg(mr);
+            modes << entry;
+        }
+        std::sort(modes.begin(), modes.end(), [](const QVariant &a, const QVariant &b) {
+            const QVariantMap ma = a.toMap();
+            const QVariantMap mb = b.toMap();
+            const qint64 areaA = qint64(ma["width"].toInt()) * ma["height"].toInt();
+            const qint64 areaB = qint64(mb["width"].toInt()) * mb["height"].toInt();
+            if (areaA != areaB)
+                return areaA > areaB;
+            return ma["rate"].toInt() > mb["rate"].toInt();
+        });
+        const QString currentModeKey = QStringLiteral("%1x%2@%3").arg(curWidth).arg(curHeight).arg(curRate);
+
         QVariantMap mon;
         mon["id"] = obj.value("id").toInt();
         mon["name"] = name;
         mon["description"] = obj.value("description").toString();
         mon["make"] = obj.value("make").toString();
         mon["model"] = obj.value("model").toString();
-        mon["width"] = obj.value("width").toInt();
-        mon["height"] = obj.value("height").toInt();
-        mon["refreshRate"] = static_cast<int>(std::lround(obj.value("refreshRate").toDouble()));
+        mon["width"] = curWidth;
+        mon["height"] = curHeight;
+        mon["refreshRate"] = curRate;
+        mon["currentMode"] = currentModeKey;
+        mon["availableModes"] = modes;
         mon["scale"] = obj.value("scale").toDouble(1.0);
         mon["rotation"] = rotationFromTransform(obj.value("transform").toInt());
         mon["focused"] = obj.value("focused").toBool();
         mon["vrr"] = obj.value("vrr").toBool();
+        mon["vrrCapable"] = hw.value("vrrCapable").toBool();
+        mon["hdrCapable"] = hw.value("hdr").toBool();
         mon["disabled"] = obj.value("disabled").toBool();
         mon["mirrorOf"] = mirrorOf;
         mon["mirrored"] = !mirrorOf.isEmpty() && mirrorOf != "none";
@@ -784,6 +837,95 @@ QString Backend::extractThemeRepoUrl(const QString &input) {
     return {};
 }
 
+QVariantList Backend::parseKeybindingsOutput(const QString &output) {
+    QVariantList list;
+    for (const QString &raw : output.split('\n')) {
+        const QString line = raw.trimmed();
+        if (line.isEmpty())
+            continue;
+        int sep = line.indexOf(QStringLiteral("→"));
+        int sepLen = 1;
+        if (sep < 0) {
+            sep = line.indexOf(QStringLiteral("->"));
+            sepLen = 2;
+        }
+        if (sep <= 0)
+            continue;
+        QVariantMap item;
+        item["keys"] = line.left(sep).trimmed();
+        item["description"] = line.mid(sep + sepLen).trimmed();
+        list << item;
+    }
+    return list;
+}
+
+QVariantList Backend::parseBlockDevicesJson(const QString &jsonOutput) {
+    QVariantList out;
+    const QJsonDocument doc = QJsonDocument::fromJson(jsonOutput.toUtf8());
+    const QJsonArray devices = doc.object().value("blockdevices").toArray();
+
+    constexpr double bytesPerGb = 1000.0 * 1000.0 * 1000.0;
+    std::function<void(const QJsonObject &, const QString &, bool, const QString &)> walk;
+    walk = [&](const QJsonObject &obj, const QString &parentModel, bool parentRm, const QString &parentTran) {
+        const QString name = obj.value("name").toString();
+        const QString type = obj.value("type").toString();
+        const QString fstype = obj.value("fstype").toString();
+        const QString mount = obj.value("mountpoint").toString();
+        const QString model = obj.value("model").toString().trimmed().isEmpty()
+                                  ? parentModel
+                                  : obj.value("model").toString().trimmed();
+        const bool rm = obj.value("rm").toBool(parentRm);
+        const QString tran = obj.value("tran").toString().isEmpty() ? parentTran : obj.value("tran").toString();
+        const double sizeGb = obj.value("size").toDouble() / bytesPerGb;
+
+        const QJsonArray children = obj.value("children").toArray();
+        if ((type == "part" || type == "crypt" || (type == "disk" && children.isEmpty()))
+            && !fstype.isEmpty() && fstype != "swap" && !name.startsWith("zram") && !name.startsWith("loop")) {
+            QVariantMap dev;
+            dev["name"] = name;
+            dev["model"] = model;
+            dev["sizeGb"] = sizeGb;
+            dev["fsType"] = fstype;
+            dev["mountPoint"] = mount;
+            dev["mounted"] = !mount.isEmpty();
+            dev["removable"] = rm || tran == "usb";
+            dev["transport"] = tran;
+            out << dev;
+        }
+        for (const QJsonValue &child : children)
+            walk(child.toObject(), model, rm, tran);
+    };
+
+    for (const QJsonValue &dev : devices)
+        walk(dev.toObject(), {}, false, {});
+    return out;
+}
+
+QVariantList Backend::parseProcessesOutput(const QString &output) {
+    QVariantList list;
+    for (const QString &raw : output.split('\n')) {
+        const QString line = raw.trimmed();
+        if (line.isEmpty())
+            continue;
+        const QStringList parts = line.split(QRegularExpression("\\s+"), Qt::SkipEmptyParts);
+        if (parts.size() < 4)
+            continue;
+        bool pidOk = false;
+        const int pid = parts[0].toInt(&pidOk);
+        if (!pidOk || pid <= 0)
+            continue;
+        QVariantMap proc;
+        proc["pid"] = pid;
+        proc["cpu"] = parts[1].toDouble();
+        proc["mem"] = parts[2].toDouble();
+        proc["name"] = parts.mid(3).join(' ');
+        list << proc;
+        if (list.size() >= 40)
+            break;
+    }
+    return list;
+}
+
 // --- Local files ---
 
 void Backend::readLocalToggles() {
@@ -866,9 +1008,11 @@ void Backend::readIdleTimers() {
 }
 
 void Backend::readProcStats() {
-    // Memory from /proc/meminfo (readAll is required because procfs files report size 0).
+    // Memory and swap from /proc/meminfo (readAll is required because procfs files report size 0).
     qint64 memTotalKb = 0;
     qint64 memAvailKb = 0;
+    qint64 swapTotalKb = 0;
+    qint64 swapFreeKb = 0;
     if (QFile file(m_paths.procMeminfo); file.open(QIODevice::ReadOnly)) {
         const QString content = QString::fromUtf8(file.readAll());
         for (const QString &line : content.split('\n')) {
@@ -876,11 +1020,17 @@ void Backend::readProcStats() {
                 memTotalKb = line.split(QRegularExpression("\\s+")).value(1).toLongLong();
             else if (line.startsWith("MemAvailable:"))
                 memAvailKb = line.split(QRegularExpression("\\s+")).value(1).toLongLong();
+            else if (line.startsWith("SwapTotal:"))
+                swapTotalKb = line.split(QRegularExpression("\\s+")).value(1).toLongLong();
+            else if (line.startsWith("SwapFree:"))
+                swapFreeKb = line.split(QRegularExpression("\\s+")).value(1).toLongLong();
         }
     }
     constexpr double kbPerGb = 1024.0 * 1024.0;
     m_memoryTotalGb = memTotalKb / kbPerGb;
     m_memoryUsedGb = std::max<qint64>(0, memTotalKb - memAvailKb) / kbPerGb;
+    m_swapTotalGb = swapTotalKb / kbPerGb;
+    m_swapUsedGb = std::max<qint64>(0, swapTotalKb - swapFreeKb) / kbPerGb;
 
     // Uptime from /proc/uptime
     const QString uptimeRaw = readTrimmedFile(m_paths.procUptime);
@@ -1133,6 +1283,16 @@ void Backend::refreshDisplay() {
         const QJsonObject obj = QJsonDocument::fromJson(res.stdoutText.toUtf8()).object();
         m_nightLightEnabled = obj.value("enabled").toBool();
         emit displayChanged();
+    });
+
+    runQuery("hyprctl", {"-j", "getoption", "misc:vrr"}, [this](const SystemRunner::Result &res) {
+        if (!res.ok())
+            return;
+        const QJsonObject obj = QJsonDocument::fromJson(res.stdoutText.toUtf8()).object();
+        if (obj.contains("int")) {
+            m_vrrMode = std::clamp(obj.value("int").toInt(0), 0, 2);
+            emit displayChanged();
+        }
     });
 }
 
@@ -1466,6 +1626,37 @@ void Backend::refreshInput() {
             emit inputChanged();
         }
     });
+    queryOption("input:kb_layout", [this](const QJsonObject &obj) {
+        const QString s = obj.value("str").toString().trimmed();
+        if (!s.isEmpty() && s != "[[EMPTY]]") {
+            m_kbLayout = s;
+            emit inputChanged();
+        }
+    });
+    queryOption("input:kb_variant", [this](const QJsonObject &obj) {
+        const QString s = obj.value("str").toString().trimmed();
+        m_kbVariant = (s == "[[EMPTY]]") ? QString() : s;
+        emit inputChanged();
+    });
+    queryOption("input:repeat_rate", [this](const QJsonObject &obj) {
+        if (obj.contains("int")) {
+            m_repeatRate = std::clamp(obj.value("int").toInt(40), 10, 100);
+            emit inputChanged();
+        }
+    });
+    queryOption("input:repeat_delay", [this](const QJsonObject &obj) {
+        if (obj.contains("int")) {
+            m_repeatDelay = std::clamp(obj.value("int").toInt(250), 100, 1000);
+            emit inputChanged();
+        }
+    });
+
+    runQuery("omarchy", {"menu", "keybindings", "--print"}, [this](const SystemRunner::Result &res) {
+        if (res.ok()) {
+            m_keybindings = parseKeybindingsOutput(res.stdoutText);
+            emit inputChanged();
+        }
+    });
 }
 
 void Backend::saveInputLuaOverride() {
@@ -1475,24 +1666,36 @@ void Backend::saveInputLuaOverride() {
     QDir().mkpath(QFileInfo(luaPath).absolutePath());
 
     const QString profile = (m_accelProfile == "flat") ? QStringLiteral("flat") : QStringLiteral("adaptive");
+    QString cleanLayout = m_kbLayout.trimmed();
+    cleanLayout.remove('"').remove('\\').remove('\n');
+    if (cleanLayout.isEmpty())
+        cleanLayout = QStringLiteral("us");
+    QString cleanVariant = m_kbVariant.trimmed();
+    cleanVariant.remove('"').remove('\\').remove('\n');
+
     const QString lua = QStringLiteral(
-        "-- Managed by Omarchy Settings (mouse & touchpad preferences).\n"
+        "-- Managed by Omarchy Settings (keyboard, mouse & touchpad preferences).\n"
         "hl.config({\n"
         "  input = {\n"
-        "    sensitivity = %1,\n"
-        "    accel_profile = \"%2\",\n"
-        "    scroll_factor = %3,\n"
-        "    natural_scroll = %4,\n"
-        "    left_handed = %5,\n"
+        "    kb_layout = \"%1\",\n"
+        "    kb_variant = \"%2\",\n"
+        "    repeat_rate = %3,\n"
+        "    repeat_delay = %4,\n"
+        "    sensitivity = %5,\n"
+        "    accel_profile = \"%6\",\n"
+        "    scroll_factor = %7,\n"
+        "    natural_scroll = %8,\n"
+        "    left_handed = %9,\n"
         "    touchpad = {\n"
-        "      scroll_factor = %6,\n"
-        "      natural_scroll = %7,\n"
-        "      [\"tap-to-click\"] = %8,\n"
-        "      disable_while_typing = %9,\n"
+        "      scroll_factor = %10,\n"
+        "      natural_scroll = %11,\n"
+        "      [\"tap-to-click\"] = %12,\n"
+        "      disable_while_typing = %13,\n"
         "    },\n"
         "  },\n"
         "})\n")
-                            .arg(QString::number(m_pointerSensitivity, 'f', 2), profile,
+                            .arg(cleanLayout, cleanVariant, QString::number(m_repeatRate),
+                                 QString::number(m_repeatDelay), QString::number(m_pointerSensitivity, 'f', 2), profile,
                                  QString::number(m_mouseScrollFactor, 'f', 2),
                                  m_mouseNaturalScroll ? "true" : "false", m_mouseLeftHanded ? "true" : "false",
                                  QString::number(m_touchpadScrollFactor, 'f', 2),
@@ -1514,6 +1717,240 @@ void Backend::saveInputLuaOverride() {
 void Backend::applyHyprInputOption(const QString &option, const QString &value) {
     saveInputLuaOverride();
     runAction("hyprctl", {"keyword", option, value}, "", "");
+}
+
+void Backend::refreshWindows() {
+    runQuery("omarchy", {"hyprland", "workspace", "layout", "default"}, [this](const SystemRunner::Result &res) {
+        if (res.ok()) {
+            const QString val = firstNonEmptyLine(res.stdoutText);
+            if (val == "dwindle" || val == "scrolling" || val == "floating") {
+                m_workspaceLayout = val;
+                emit windowsChanged();
+            }
+        }
+    });
+
+    auto queryOpt = [this](const QString &opt, std::function<void(const QJsonObject &)> handler) {
+        runQuery("hyprctl", {"-j", "getoption", opt}, [handler = std::move(handler)](const SystemRunner::Result &res) {
+            if (!res.ok())
+                return;
+            const QJsonObject obj = QJsonDocument::fromJson(res.stdoutText.toUtf8()).object();
+            if (!obj.isEmpty())
+                handler(obj);
+        });
+    };
+
+    auto cssOrInt = [](const QJsonObject &obj, int fallback) {
+        if (obj.contains("int"))
+            return obj.value("int").toInt(fallback);
+        if (obj.contains("css")) {
+            bool ok = false;
+            const int v = obj.value("css").toString().section(' ', 0, 0).toInt(&ok);
+            if (ok)
+                return v;
+        }
+        return fallback;
+    };
+
+    queryOpt("general:gaps_in", [this, cssOrInt](const QJsonObject &obj) {
+        m_gapsIn = std::clamp(cssOrInt(obj, 5), 0, 30);
+        emit windowsChanged();
+    });
+    queryOpt("general:gaps_out", [this, cssOrInt](const QJsonObject &obj) {
+        m_gapsOut = std::clamp(cssOrInt(obj, 10), 0, 40);
+        emit windowsChanged();
+    });
+    queryOpt("general:border_size", [this](const QJsonObject &obj) {
+        if (obj.contains("int")) {
+            m_borderSize = std::clamp(obj.value("int").toInt(2), 0, 8);
+            emit windowsChanged();
+        }
+    });
+    queryOpt("decoration:rounding", [this](const QJsonObject &obj) {
+        if (obj.contains("int")) {
+            m_windowRounding = std::clamp(obj.value("int").toInt(6), 0, 24);
+            emit windowsChanged();
+        }
+    });
+    queryOpt("decoration:active_opacity", [this](const QJsonObject &obj) {
+        if (obj.contains("float")) {
+            m_activeOpacity = std::clamp(obj.value("float").toDouble(1.0), 0.5, 1.0);
+            emit windowsChanged();
+        }
+    });
+    queryOpt("decoration:inactive_opacity", [this](const QJsonObject &obj) {
+        if (obj.contains("float")) {
+            m_inactiveOpacity = std::clamp(obj.value("float").toDouble(1.0), 0.5, 1.0);
+            emit windowsChanged();
+        }
+    });
+    queryOpt("decoration:dim_inactive", [this](const QJsonObject &obj) {
+        if (obj.contains("bool")) {
+            m_dimInactive = obj.value("bool").toBool();
+            emit windowsChanged();
+        }
+    });
+    queryOpt("decoration:blur:enabled", [this](const QJsonObject &obj) {
+        if (obj.contains("bool")) {
+            m_blurEnabled = obj.value("bool").toBool(true);
+            emit windowsChanged();
+        }
+    });
+    queryOpt("decoration:blur:size", [this](const QJsonObject &obj) {
+        if (obj.contains("int")) {
+            m_blurSize = std::clamp(obj.value("int").toInt(8), 1, 20);
+            emit windowsChanged();
+        }
+    });
+    queryOpt("decoration:blur:passes", [this](const QJsonObject &obj) {
+        if (obj.contains("int")) {
+            m_blurPasses = std::clamp(obj.value("int").toInt(1), 1, 6);
+            emit windowsChanged();
+        }
+    });
+    queryOpt("decoration:shadow:enabled", [this](const QJsonObject &obj) {
+        if (obj.contains("bool")) {
+            m_shadowEnabled = obj.value("bool").toBool(true);
+            emit windowsChanged();
+        }
+    });
+    queryOpt("decoration:shadow:range", [this](const QJsonObject &obj) {
+        if (obj.contains("int")) {
+            m_shadowRange = std::clamp(obj.value("int").toInt(16), 0, 40);
+            emit windowsChanged();
+        }
+    });
+}
+
+void Backend::saveWindowsLuaOverride() {
+    if (m_paths.togglesDir.isEmpty())
+        return;
+    const QString luaPath = m_paths.togglesDir + "/hypr/settings-windows.lua";
+    QDir().mkpath(QFileInfo(luaPath).absolutePath());
+
+    const QString lua = QStringLiteral(
+        "-- Managed by Omarchy Settings (windows & visual effects).\n"
+        "hl.config({\n"
+        "  general = {\n"
+        "    gaps_in = %1,\n"
+        "    gaps_out = %2,\n"
+        "    border_size = %3,\n"
+        "  },\n"
+        "  decoration = {\n"
+        "    rounding = %4,\n"
+        "    active_opacity = %5,\n"
+        "    inactive_opacity = %6,\n"
+        "    dim_inactive = %7,\n"
+        "    blur = {\n"
+        "      enabled = %8,\n"
+        "      size = %9,\n"
+        "      passes = %10,\n"
+        "    },\n"
+        "    shadow = {\n"
+        "      enabled = %11,\n"
+        "      range = %12,\n"
+        "    },\n"
+        "  },\n"
+        "})\n")
+                            .arg(m_gapsIn)
+                            .arg(m_gapsOut)
+                            .arg(m_borderSize)
+                            .arg(m_windowRounding)
+                            .arg(QString::number(m_activeOpacity, 'f', 2))
+                            .arg(QString::number(m_inactiveOpacity, 'f', 2))
+                            .arg(m_dimInactive ? "true" : "false")
+                            .arg(m_blurEnabled ? "true" : "false")
+                            .arg(m_blurSize)
+                            .arg(m_blurPasses)
+                            .arg(m_shadowEnabled ? "true" : "false")
+                            .arg(m_shadowRange);
+
+    QSaveFile out(luaPath);
+    out.setDirectWriteFallback(false);
+    if (!out.open(QIODevice::WriteOnly)) {
+        setStatus("actionFailed", out.errorString(), true);
+        return;
+    }
+    out.write(lua.toUtf8());
+    if (!out.commit())
+        setStatus("actionFailed", out.errorString(), true);
+}
+
+void Backend::applyHyprWindowsOption(const QString &option, const QString &value) {
+    saveWindowsLuaOverride();
+    runAction("hyprctl", {"keyword", option, value}, "", "");
+}
+
+void Backend::refreshStorage() {
+    readProcStats();
+
+    constexpr double bytesPerGb = 1000.0 * 1000.0 * 1000.0;
+    QVariantList vols;
+    QSet<QString> seenDevices;
+    QList<QStorageInfo> mounted = QStorageInfo::mountedVolumes();
+    std::sort(mounted.begin(), mounted.end(), [](const QStorageInfo &a, const QStorageInfo &b) {
+        if (a.rootPath() == "/") return true;
+        if (b.rootPath() == "/") return false;
+        return a.rootPath().size() < b.rootPath().size();
+    });
+    for (const QStorageInfo &st : mounted) {
+        if (!st.isValid() || !st.isReady() || st.bytesTotal() <= 0)
+            continue;
+        const QString fs = QString::fromUtf8(st.fileSystemType());
+        if (fs == "tmpfs" || fs == "devtmpfs" || fs == "efivarfs" || fs == "overlay"
+            || fs == "squashfs" || fs == "proc" || fs == "sysfs" || fs == "cgroup2"
+            || fs == "fuse.portal" || fs == "ramfs")
+            continue;
+        // Deduplicate Btrfs subvolume bind-mounts sharing one backing device.
+        const QString dev = QString::fromUtf8(st.device());
+        if (!dev.isEmpty() && seenDevices.contains(dev))
+            continue;
+        seenDevices.insert(dev);
+
+        const QString mp = st.rootPath();
+        const double totalGb = st.bytesTotal() / bytesPerGb;
+        const double freeGb = st.bytesAvailable() / bytesPerGb;
+        const double usedGb = std::max(0.0, totalGb - freeGb);
+        QVariantMap item;
+        item["device"] = dev;
+        item["mountPoint"] = mp;
+        item["fsType"] = fs;
+        item["totalGb"] = totalGb;
+        item["usedGb"] = usedGb;
+        item["freeGb"] = freeGb;
+        item["usedPercent"] = totalGb > 0 ? static_cast<int>(std::lround((usedGb / totalGb) * 100.0)) : 0;
+        item["readOnly"] = st.isReadOnly();
+        vols << item;
+    }
+    m_storageVolumes = vols;
+    emit storageChanged();
+
+    runQuery("lsblk", {"-J", "-b", "-o", "NAME,SIZE,TYPE,FSTYPE,MOUNTPOINT,MODEL,RM,TRAN"},
+             [this](const SystemRunner::Result &res) {
+                 if (res.ok()) {
+                     m_blockDevices = parseBlockDevicesJson(res.stdoutText);
+                     emit storageChanged();
+                 }
+             });
+}
+
+void Backend::refreshProcesses() {
+    readProcStats();
+    if (!m_paths.procLoadavg.isEmpty()) {
+        const QString raw = readTrimmedFile(m_paths.procLoadavg);
+        const QStringList parts = raw.split(QRegularExpression("\\s+"), Qt::SkipEmptyParts);
+        if (parts.size() >= 3)
+            m_loadAverage = QStringLiteral("%1 • %2 • %3").arg(parts[0], parts[1], parts[2]);
+    }
+
+    const QString sortArg = (m_processSortBy == "mem") ? QStringLiteral("--sort=-pmem") : QStringLiteral("--sort=-pcpu");
+    runQuery("ps", {"-eo", "pid,pcpu,pmem,comm", "--no-headers", sortArg},
+             [this](const SystemRunner::Result &res) {
+                 if (res.ok()) {
+                     m_runningProcesses = parseProcessesOutput(res.stdoutText);
+                     emit processesChanged();
+                 }
+             });
 }
 
 void Backend::refreshLanguage() {
@@ -1886,6 +2323,20 @@ void Backend::setMonitorRotation(const QString &monitor, int degrees) {
     runAction("omarchy",
               {"hyprland", "monitor", "rotate", "--monitor", monitor, QString::number(degrees)},
               "saved", "display");
+}
+
+void Backend::setMonitorMode(const QString &monitor, const QString &mode) {
+    if (monitor.trimmed().isEmpty() || mode.trimmed().isEmpty())
+        return;
+    runAction("omarchy",
+              {"hyprland", "monitor", "resolution", "--monitor", monitor, mode},
+              "saved", "display");
+}
+
+void Backend::setVrrMode(int mode) {
+    m_vrrMode = std::clamp(mode, 0, 2);
+    emit displayChanged();
+    runAction("hyprctl", {"keyword", "misc:vrr", QString::number(m_vrrMode)}, "saved", "display");
 }
 
 void Backend::setDisplayMode(const QString &mode) {
@@ -2355,6 +2806,207 @@ void Backend::resetPointerSettings() {
         {"hyprctl", {"keyword", "input:touchpad:disable_while_typing", "true"}, false},
     };
     runSequence(steps, "saved", "input");
+}
+
+void Backend::setKeyboardLayout(const QString &layout, const QString &variant) {
+    QString cleanLayout = layout.trimmed();
+    cleanLayout.remove('"').remove('\\').remove('\n');
+    if (cleanLayout.isEmpty())
+        return;
+    QString cleanVariant = variant.trimmed();
+    cleanVariant.remove('"').remove('\\').remove('\n');
+
+    m_kbLayout = cleanLayout;
+    m_kbVariant = cleanVariant;
+    emit inputChanged();
+    saveInputLuaOverride();
+
+    QList<CommandStep> steps = {
+        {"hyprctl", {"keyword", "input:kb_layout", m_kbLayout}, false},
+        {"hyprctl", {"keyword", "input:kb_variant", m_kbVariant}, true},
+    };
+    runSequence(steps, "saved", "input");
+}
+
+void Backend::setRepeatRate(int rate) {
+    m_repeatRate = std::clamp(rate, 10, 100);
+    emit inputChanged();
+    applyHyprInputOption("input:repeat_rate", QString::number(m_repeatRate));
+}
+
+void Backend::setRepeatDelay(int delay) {
+    m_repeatDelay = std::clamp(delay, 100, 1000);
+    emit inputChanged();
+    applyHyprInputOption("input:repeat_delay", QString::number(m_repeatDelay));
+}
+
+void Backend::addCustomKeybinding(const QString &keys, const QString &description, const QString &command) {
+    auto escapeLua = [](QString s) {
+        s = s.trimmed();
+        s.replace('\\', "\\\\").replace('"', "\\\"").remove('\n').remove('\r');
+        return s;
+    };
+    const QString k = escapeLua(keys);
+    const QString d = escapeLua(description);
+    const QString c = escapeLua(command);
+    if (k.isEmpty() || d.isEmpty() || c.isEmpty()) {
+        setStatus("invalidBinding", {}, true);
+        return;
+    }
+
+    QString content;
+    if (QFile existing(m_paths.hyprBindingsLua); existing.open(QIODevice::ReadOnly))
+        content = QString::fromUtf8(existing.readAll());
+    if (!content.isEmpty() && !content.endsWith('\n'))
+        content += '\n';
+    content += QStringLiteral("o.bind(\"%1\", \"%2\", \"%3\")\n").arg(k, d, c);
+
+    QDir().mkpath(QFileInfo(m_paths.hyprBindingsLua).absolutePath());
+    QSaveFile out(m_paths.hyprBindingsLua);
+    out.setDirectWriteFallback(false);
+    if (!out.open(QIODevice::WriteOnly)) {
+        setStatus("actionFailed", out.errorString(), true);
+        return;
+    }
+    out.write(content.toUtf8());
+    if (!out.commit()) {
+        setStatus("actionFailed", out.errorString(), true);
+        return;
+    }
+
+    runAction("hyprctl", {"reload"}, "bindingAdded", "input");
+}
+
+// --- Windows & Effects ---
+
+void Backend::setWorkspaceLayout(const QString &layout) {
+    if (layout != "dwindle" && layout != "scrolling" && layout != "floating")
+        return;
+    m_workspaceLayout = layout;
+    emit windowsChanged();
+    runAction("omarchy", {"hyprland", "workspace", "layout", "default", layout}, "saved", "windows");
+}
+
+void Backend::setGapsIn(int px) {
+    m_gapsIn = std::clamp(px, 0, 30);
+    emit windowsChanged();
+    applyHyprWindowsOption("general:gaps_in", QString::number(m_gapsIn));
+}
+
+void Backend::setGapsOut(int px) {
+    m_gapsOut = std::clamp(px, 0, 40);
+    emit windowsChanged();
+    applyHyprWindowsOption("general:gaps_out", QString::number(m_gapsOut));
+}
+
+void Backend::setBorderSize(int px) {
+    m_borderSize = std::clamp(px, 0, 8);
+    emit windowsChanged();
+    applyHyprWindowsOption("general:border_size", QString::number(m_borderSize));
+}
+
+void Backend::setWindowRounding(int px) {
+    m_windowRounding = std::clamp(px, 0, 24);
+    emit windowsChanged();
+    applyHyprWindowsOption("decoration:rounding", QString::number(m_windowRounding));
+}
+
+void Backend::setActiveOpacity(double opacity) {
+    m_activeOpacity = std::clamp(std::round(opacity * 20.0) / 20.0, 0.5, 1.0);
+    emit windowsChanged();
+    applyHyprWindowsOption("decoration:active_opacity", QString::number(m_activeOpacity, 'f', 2));
+}
+
+void Backend::setInactiveOpacity(double opacity) {
+    m_inactiveOpacity = std::clamp(std::round(opacity * 20.0) / 20.0, 0.5, 1.0);
+    emit windowsChanged();
+    applyHyprWindowsOption("decoration:inactive_opacity", QString::number(m_inactiveOpacity, 'f', 2));
+}
+
+void Backend::setDimInactive(bool enabled) {
+    m_dimInactive = enabled;
+    emit windowsChanged();
+    applyHyprWindowsOption("decoration:dim_inactive", enabled ? "true" : "false");
+}
+
+void Backend::setBlurEnabled(bool enabled) {
+    m_blurEnabled = enabled;
+    emit windowsChanged();
+    applyHyprWindowsOption("decoration:blur:enabled", enabled ? "true" : "false");
+}
+
+void Backend::setBlurSize(int size) {
+    m_blurSize = std::clamp(size, 1, 20);
+    emit windowsChanged();
+    applyHyprWindowsOption("decoration:blur:size", QString::number(m_blurSize));
+}
+
+void Backend::setBlurPasses(int passes) {
+    m_blurPasses = std::clamp(passes, 1, 6);
+    emit windowsChanged();
+    applyHyprWindowsOption("decoration:blur:passes", QString::number(m_blurPasses));
+}
+
+void Backend::setShadowEnabled(bool enabled) {
+    m_shadowEnabled = enabled;
+    emit windowsChanged();
+    applyHyprWindowsOption("decoration:shadow:enabled", enabled ? "true" : "false");
+}
+
+void Backend::setShadowRange(int range) {
+    m_shadowRange = std::clamp(range, 0, 40);
+    emit windowsChanged();
+    applyHyprWindowsOption("decoration:shadow:range", QString::number(m_shadowRange));
+}
+
+void Backend::resetWindowsSettings() {
+    if (!m_paths.togglesDir.isEmpty())
+        QFile::remove(m_paths.togglesDir + "/hypr/settings-windows.lua");
+    runAction("hyprctl", {"reload"}, "saved", "windows");
+}
+
+// --- Storage & Processes ---
+
+void Backend::mountBlockDevice(const QString &device) {
+    static const QRegularExpression validDev("^[A-Za-z0-9_-]+$");
+    if (!validDev.match(device).hasMatch())
+        return;
+    runAction("udisksctl", {"mount", "-b", "/dev/" + device}, "deviceMounted", "storage");
+}
+
+void Backend::unmountBlockDevice(const QString &device) {
+    static const QRegularExpression validDev("^[A-Za-z0-9_-]+$");
+    if (!validDev.match(device).hasMatch())
+        return;
+    runAction("udisksctl", {"unmount", "-b", "/dev/" + device}, "deviceUnmounted", "storage");
+}
+
+void Backend::createSnapshot() {
+    if (!m_runner)
+        return;
+    bool launched = false;
+    if (m_runner->hasExecutable("omarchy-launch-floating-terminal-with-presentation"))
+        launched = m_runner->launchDetached("omarchy-launch-floating-terminal-with-presentation",
+                                            {"omarchy-snapshot create"});
+    else if (m_runner->hasExecutable("xdg-terminal-exec"))
+        launched = m_runner->launchDetached("xdg-terminal-exec", {"-e", "omarchy", "snapshot", "create"});
+
+    if (launched)
+        setStatus("snapshotLaunched", {}, false);
+    else
+        setStatus("missingTool", "omarchy-snapshot", true);
+}
+
+void Backend::setProcessSortBy(const QString &sortBy) {
+    m_processSortBy = (sortBy == "mem") ? QStringLiteral("mem") : QStringLiteral("cpu");
+    emit processesChanged();
+    refreshProcesses();
+}
+
+void Backend::terminateProcess(int pid) {
+    if (pid <= 1)
+        return;
+    runAction("kill", {"-TERM", QString::number(pid)}, "processEnded", "storage");
 }
 
 void Backend::setLanguage(const QString &code) {

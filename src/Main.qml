@@ -38,10 +38,13 @@ ApplicationWindow {
     // Single-key shortcuts are disabled while typing in any search field or dialog.
     readonly property bool typing: searchInput.activeFocus
                                    || appsPage.hasFocusInput
+                                   || inputPage.hasFocusInput
+                                   || storagePage.hasFocusInput
                                    || wifiPasswordDialog.opened
                                    || confirmActionDialog.opened
                                    || installPluginDialog.opened
                                    || installThemeDialog.opened
+                                   || addBindingDialog.opened
                                    || editNameDialog.opened
                                    || changePasswordDialog.opened
                                    || addUserDialog.opened
@@ -93,6 +96,15 @@ ApplicationWindow {
             keywords: "appearance theme wallpaper background scaling fill fit stretch center tile dark light corners rounded sharp transparency glass blur animations font icons"
         },
         {
+            id: "windows",
+            icon: "windows",
+            color: theme.colors.cyan || theme.accent,
+            groupBreak: false,
+            title: qsTr("Windows & Effects"),
+            subtitle: qsTr("Tiling layout, gaps, borders, rounding, opacity, blur, and shadows"),
+            keywords: "windows effects hyprland gaps border rounding opacity dim blur shadow layout dwindle scrolling floating"
+        },
+        {
             id: "shell",
             icon: "shell",
             color: theme.colors.orange || theme.accent,
@@ -125,8 +137,17 @@ ApplicationWindow {
             color: theme.colors.cyan || theme.accent,
             groupBreak: false,
             title: qsTr("Input & Devices"),
-            subtitle: qsTr("Mouse sensitivity, acceleration, scroll speed, touchpad, and keyboard"),
-            keywords: "input mouse pointer speed sensitivity acceleration accel flat adaptive scroll scrolling direction classic inverted natural left handed touchpad trackpad tap click palm touchscreen keyboard fn media keys restart hardware"
+            subtitle: qsTr("Mouse, touchpad, keyboard layouts, repeat rate, and keybindings"),
+            keywords: "input mouse pointer speed sensitivity acceleration accel flat adaptive scroll scrolling direction classic inverted natural left handed touchpad trackpad tap click palm touchscreen keyboard layout variant repeat keybindings shortcuts hotkeys fn media keys restart hardware"
+        },
+        {
+            id: "storage",
+            icon: "storage",
+            color: theme.colors.orange || theme.accent,
+            groupBreak: false,
+            title: qsTr("Storage & Processes"),
+            subtitle: qsTr("Disks, partitions, swap, snapshots, and running processes"),
+            keywords: "storage disk drive partition mount unmount usb swap snapshot snapper processes cpu memory load pid kill end activity monitor"
         },
         {
             id: "apps",
@@ -219,6 +240,12 @@ ApplicationWindow {
         if (key === "themeInstalled") return qsTr("Theme installed and applied")
         if (key === "themesUpdated") return qsTr("Installed themes updated")
         if (key === "invalidThemeSource") return qsTr("Enter a valid GitHub URL, owner/repo, or omarchy theme install command")
+        if (key === "bindingAdded") return qsTr("Keybinding added and reloaded")
+        if (key === "invalidBinding") return qsTr("Fill in keys, description, and command")
+        if (key === "deviceMounted") return qsTr("Drive mounted")
+        if (key === "deviceUnmounted") return qsTr("Drive unmounted")
+        if (key === "snapshotLaunched") return qsTr("Opened snapshot creator in terminal")
+        if (key === "processEnded") return qsTr("Sent terminate signal to process")
         if (key === "wallpaperChanged") return qsTr("Switched to next wallpaper")
         if (key === "wifiOn") return qsTr("Wi-Fi turned on")
         if (key === "wifiOff") return qsTr("Wi-Fi turned off")
@@ -267,15 +294,19 @@ ApplicationWindow {
     Shortcut { sequence: "Down"; enabled: !win.typing && !help.opened; onActivated: win.stepCategory(1) }
     Shortcut { sequence: "K"; enabled: !win.typing && !help.opened; onActivated: win.stepCategory(-1) }
     Shortcut { sequence: "J"; enabled: !win.typing && !help.opened; onActivated: win.stepCategory(1) }
-    Shortcut { sequence: "1"; enabled: !win.typing && !help.opened && win.currentPage === 9; onActivated: appsPage.activeTab = "defaults" }
-    Shortcut { sequence: "2"; enabled: !win.typing && !help.opened && win.currentPage === 9; onActivated: appsPage.activeTab = "installed" }
-    Shortcut { sequence: "3"; enabled: !win.typing && !help.opened && win.currentPage === 9; onActivated: appsPage.activeTab = "plugins" }
+    Shortcut { sequence: "1"; enabled: !win.typing && !help.opened && (win.currentPage === 9 || win.currentPage === 10 || win.currentPage === 11); onActivated: { if (win.currentPage === 9) inputPage.activeTab = "pointer"; else if (win.currentPage === 10) storagePage.activeTab = "storage"; else appsPage.activeTab = "defaults" } }
+    Shortcut { sequence: "2"; enabled: !win.typing && !help.opened && (win.currentPage === 9 || win.currentPage === 10 || win.currentPage === 11); onActivated: { if (win.currentPage === 9) inputPage.activeTab = "keyboard"; else if (win.currentPage === 10) storagePage.activeTab = "processes"; else appsPage.activeTab = "installed" } }
+    Shortcut { sequence: "3"; enabled: !win.typing && !help.opened && (win.currentPage === 9 || win.currentPage === 11); onActivated: { if (win.currentPage === 9) inputPage.activeTab = "bindings"; else appsPage.activeTab = "plugins" } }
     Shortcut {
         sequence: "Escape"
-        enabled: searchInput.activeFocus || win.searchQuery !== "" || appsPage.hasFocusInput
+        enabled: searchInput.activeFocus || win.searchQuery !== "" || appsPage.hasFocusInput || inputPage.hasFocusInput || storagePage.hasFocusInput
         onActivated: {
             if (appsPage.hasFocusInput) {
                 appsPage.clearFocus()
+            } else if (inputPage.hasFocusInput) {
+                inputPage.clearFocus()
+            } else if (storagePage.hasFocusInput) {
+                storagePage.clearFocus()
             } else {
                 win.searchQuery = ""
                 searchInput.text = ""
@@ -312,7 +343,7 @@ ApplicationWindow {
                         Layout.fillWidth: true
                         implicitHeight: 62
                         radius: Math.min(8, theme.radius)
-                        color: win.currentPage === 10
+                        color: win.currentPage === 12
                                ? (theme.light ? Qt.rgba(0, 0, 0, 0.08) : Qt.rgba(1, 1, 1, 0.09))
                                : (userHover.containsMouse
                                   ? (theme.light ? Qt.rgba(0, 0, 0, 0.05) : Qt.rgba(1, 1, 1, 0.06))
@@ -325,7 +356,7 @@ ApplicationWindow {
                             anchors.fill: parent
                             hoverEnabled: true
                             cursorShape: Qt.PointingHandCursor
-                            onClicked: win.selectPage(10)
+                            onClicked: win.selectPage(12)
                         }
 
                         RowLayout {
@@ -747,10 +778,25 @@ ApplicationWindow {
                             AppearancePage {
                                 onRequestInstallTheme: installThemeDialog.open()
                             }
+                            WindowsPage {}
                             ShellPage {}
                             NotificationsPage {}
                             PowerPage {}
-                            InputPage {}
+                            InputPage {
+                                id: inputPage
+                                onActiveTabChanged: pageScroll.contentY = 0
+                                onRequestAddBinding: addBindingDialog.open()
+                            }
+                            StoragePage {
+                                id: storagePage
+                                onActiveTabChanged: pageScroll.contentY = 0
+                                onRequestEndProcess: function(pid, procName) {
+                                    win.openConfirm("endProcess",
+                                                    qsTr("End Process"),
+                                                    qsTr("Send terminate signal to \"%1\" (PID %2)?").arg(procName).arg(pid),
+                                                    String(pid))
+                                }
+                            }
                             AppsPage {
                                 id: appsPage
                                 onActiveTabChanged: pageScroll.contentY = 0
@@ -850,6 +896,65 @@ ApplicationWindow {
                 placeholderText: qsTr("Password")
                 echoMode: TextInput.Password
                 onAccepted: wifiPasswordDialog.accept()
+            }
+        }
+    }
+
+    // Add Custom Keybinding Dialog
+    Dialog {
+        id: addBindingDialog
+        objectName: "addBindingDialog"
+        anchors.centerIn: Overlay.overlay
+        modal: true
+        title: qsTr("Add Keybinding")
+        Material.roundedScale: theme.radius
+        background: Rectangle {
+            color: theme.background
+            border.color: theme.colors.selection
+            radius: theme.radius
+        }
+        standardButtons: Dialog.Ok | Dialog.Cancel
+        onOpened: {
+            bindKeysField.text = ""
+            bindDescField.text = ""
+            bindCmdField.text = ""
+            bindKeysField.forceActiveFocus()
+        }
+        onAccepted: {
+            backend.addCustomKeybinding(bindKeysField.text, bindDescField.text, bindCmdField.text)
+        }
+
+        ColumnLayout {
+            implicitWidth: 400
+            spacing: 10
+            LayoutMirroring.enabled: win.rightToLeft
+            LayoutMirroring.childrenInherit: true
+
+            Label {
+                Layout.fillWidth: true
+                text: qsTr("Appends a new o.bind(...) entry to ~/.config/hypr/bindings.lua and reloads Hyprland.")
+                wrapMode: Text.Wrap
+                color: theme.colors.muted
+                font.pixelSize: 12
+            }
+
+            TextField {
+                id: bindKeysField
+                Layout.fillWidth: true
+                placeholderText: qsTr("Keys (e.g. SUPER + SHIFT + S)")
+            }
+
+            TextField {
+                id: bindDescField
+                Layout.fillWidth: true
+                placeholderText: qsTr("Description (e.g. Settings)")
+            }
+
+            TextField {
+                id: bindCmdField
+                Layout.fillWidth: true
+                placeholderText: qsTr("Command (e.g. settings)")
+                onAccepted: addBindingDialog.accept()
             }
         }
     }
@@ -1166,6 +1271,8 @@ ApplicationWindow {
                 backend.removeUserApp(win.pendingConfirmArg1, win.pendingConfirmArg2, win.pendingConfirmArg3)
             else if (win.pendingConfirmKind === "deleteUser")
                 backend.deleteUserAccount(win.pendingConfirmArg1, true)
+            else if (win.pendingConfirmKind === "endProcess")
+                backend.terminateProcess(Number(win.pendingConfirmArg1))
         }
 
         ColumnLayout {

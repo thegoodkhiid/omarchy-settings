@@ -58,6 +58,7 @@ class Backend : public QObject {
     // Display
     Q_PROPERTY(QVariantList monitors READ monitors NOTIFY displayChanged)
     Q_PROPERTY(QString displayMode READ displayMode NOTIFY displayChanged)
+    Q_PROPERTY(int vrrMode READ vrrMode NOTIFY displayChanged)
     Q_PROPERTY(bool brightnessAvailable READ brightnessAvailable NOTIFY displayChanged)
     Q_PROPERTY(int brightness READ brightness NOTIFY displayChanged)
     Q_PROPERTY(int textSize READ textSize NOTIFY displayChanged)
@@ -118,6 +119,35 @@ class Backend : public QObject {
     Q_PROPERTY(bool touchpadNaturalScroll READ touchpadNaturalScroll NOTIFY inputChanged)
     Q_PROPERTY(bool touchpadTapToClick READ touchpadTapToClick NOTIFY inputChanged)
     Q_PROPERTY(bool touchpadDisableWhileTyping READ touchpadDisableWhileTyping NOTIFY inputChanged)
+    Q_PROPERTY(QString kbLayout READ kbLayout NOTIFY inputChanged)
+    Q_PROPERTY(QString kbVariant READ kbVariant NOTIFY inputChanged)
+    Q_PROPERTY(int repeatRate READ repeatRate NOTIFY inputChanged)
+    Q_PROPERTY(int repeatDelay READ repeatDelay NOTIFY inputChanged)
+    Q_PROPERTY(QVariantList keybindings READ keybindings NOTIFY inputChanged)
+
+    // Windows & Effects
+    Q_PROPERTY(QString workspaceLayout READ workspaceLayout NOTIFY windowsChanged)
+    Q_PROPERTY(int gapsIn READ gapsIn NOTIFY windowsChanged)
+    Q_PROPERTY(int gapsOut READ gapsOut NOTIFY windowsChanged)
+    Q_PROPERTY(int borderSize READ borderSize NOTIFY windowsChanged)
+    Q_PROPERTY(int windowRounding READ windowRounding NOTIFY windowsChanged)
+    Q_PROPERTY(double activeOpacity READ activeOpacity NOTIFY windowsChanged)
+    Q_PROPERTY(double inactiveOpacity READ inactiveOpacity NOTIFY windowsChanged)
+    Q_PROPERTY(bool dimInactive READ dimInactive NOTIFY windowsChanged)
+    Q_PROPERTY(bool blurEnabled READ blurEnabled NOTIFY windowsChanged)
+    Q_PROPERTY(int blurSize READ blurSize NOTIFY windowsChanged)
+    Q_PROPERTY(int blurPasses READ blurPasses NOTIFY windowsChanged)
+    Q_PROPERTY(bool shadowEnabled READ shadowEnabled NOTIFY windowsChanged)
+    Q_PROPERTY(int shadowRange READ shadowRange NOTIFY windowsChanged)
+
+    // Storage & Processes
+    Q_PROPERTY(QVariantList storageVolumes READ storageVolumes NOTIFY storageChanged)
+    Q_PROPERTY(QVariantList blockDevices READ blockDevices NOTIFY storageChanged)
+    Q_PROPERTY(double swapTotalGb READ swapTotalGb NOTIFY storageChanged)
+    Q_PROPERTY(double swapUsedGb READ swapUsedGb NOTIFY storageChanged)
+    Q_PROPERTY(QString loadAverage READ loadAverage NOTIFY processesChanged)
+    Q_PROPERTY(QString processSortBy READ processSortBy NOTIFY processesChanged)
+    Q_PROPERTY(QVariantList runningProcesses READ runningProcesses NOTIFY processesChanged)
 
     // Language & Region
     Q_PROPERTY(QString currentLanguage READ currentLanguage NOTIFY languageChanged)
@@ -185,6 +215,8 @@ public:
         QString etcPasswd;
         QString etcGroup;
         QString userFaceFile;
+        QString hyprBindingsLua;
+        QString procLoadavg;
 
         static Paths defaults();
     };
@@ -228,6 +260,7 @@ public:
 
     QVariantList monitors() const { return m_monitors; }
     QString displayMode() const { return m_displayMode; }
+    int vrrMode() const { return m_vrrMode; }
     bool brightnessAvailable() const { return m_brightnessAvailable; }
     int brightness() const { return m_brightness; }
     int textSize() const { return m_textSize; }
@@ -283,6 +316,33 @@ public:
     bool touchpadNaturalScroll() const { return m_touchpadNaturalScroll; }
     bool touchpadTapToClick() const { return m_touchpadTapToClick; }
     bool touchpadDisableWhileTyping() const { return m_touchpadDisableWhileTyping; }
+    QString kbLayout() const { return m_kbLayout; }
+    QString kbVariant() const { return m_kbVariant; }
+    int repeatRate() const { return m_repeatRate; }
+    int repeatDelay() const { return m_repeatDelay; }
+    QVariantList keybindings() const { return m_keybindings; }
+
+    QString workspaceLayout() const { return m_workspaceLayout; }
+    int gapsIn() const { return m_gapsIn; }
+    int gapsOut() const { return m_gapsOut; }
+    int borderSize() const { return m_borderSize; }
+    int windowRounding() const { return m_windowRounding; }
+    double activeOpacity() const { return m_activeOpacity; }
+    double inactiveOpacity() const { return m_inactiveOpacity; }
+    bool dimInactive() const { return m_dimInactive; }
+    bool blurEnabled() const { return m_blurEnabled; }
+    int blurSize() const { return m_blurSize; }
+    int blurPasses() const { return m_blurPasses; }
+    bool shadowEnabled() const { return m_shadowEnabled; }
+    int shadowRange() const { return m_shadowRange; }
+
+    QVariantList storageVolumes() const { return m_storageVolumes; }
+    QVariantList blockDevices() const { return m_blockDevices; }
+    double swapTotalGb() const { return m_swapTotalGb; }
+    double swapUsedGb() const { return m_swapUsedGb; }
+    QString loadAverage() const { return m_loadAverage; }
+    QString processSortBy() const { return m_processSortBy; }
+    QVariantList runningProcesses() const { return m_runningProcesses; }
 
     QString currentLanguage() const { return m_currentLanguage; }
     QVariantList availableLanguages() const { return m_availableLanguages; }
@@ -365,6 +425,8 @@ public:
     Q_INVOKABLE void setNightLightEnabled(bool enabled);
     Q_INVOKABLE void setMonitorScale(const QString &monitor, double scale);
     Q_INVOKABLE void setMonitorRotation(const QString &monitor, int degrees);
+    Q_INVOKABLE void setMonitorMode(const QString &monitor, const QString &mode);
+    Q_INVOKABLE void setVrrMode(int mode);
     Q_INVOKABLE void setDisplayMode(const QString &mode);
 
     // Appearance
@@ -415,6 +477,33 @@ public:
     Q_INVOKABLE void setTouchpadTapToClick(bool enabled);
     Q_INVOKABLE void setTouchpadDisableWhileTyping(bool enabled);
     Q_INVOKABLE void resetPointerSettings();
+    Q_INVOKABLE void setKeyboardLayout(const QString &layout, const QString &variant = {});
+    Q_INVOKABLE void setRepeatRate(int rate);
+    Q_INVOKABLE void setRepeatDelay(int delay);
+    Q_INVOKABLE void addCustomKeybinding(const QString &keys, const QString &description, const QString &command);
+
+    // Windows & Effects
+    Q_INVOKABLE void setWorkspaceLayout(const QString &layout);
+    Q_INVOKABLE void setGapsIn(int px);
+    Q_INVOKABLE void setGapsOut(int px);
+    Q_INVOKABLE void setBorderSize(int px);
+    Q_INVOKABLE void setWindowRounding(int px);
+    Q_INVOKABLE void setActiveOpacity(double opacity);
+    Q_INVOKABLE void setInactiveOpacity(double opacity);
+    Q_INVOKABLE void setDimInactive(bool enabled);
+    Q_INVOKABLE void setBlurEnabled(bool enabled);
+    Q_INVOKABLE void setBlurSize(int size);
+    Q_INVOKABLE void setBlurPasses(int passes);
+    Q_INVOKABLE void setShadowEnabled(bool enabled);
+    Q_INVOKABLE void setShadowRange(int range);
+    Q_INVOKABLE void resetWindowsSettings();
+
+    // Storage & Processes
+    Q_INVOKABLE void mountBlockDevice(const QString &device);
+    Q_INVOKABLE void unmountBlockDevice(const QString &device);
+    Q_INVOKABLE void createSnapshot();
+    Q_INVOKABLE void setProcessSortBy(const QString &sortBy);
+    Q_INVOKABLE void terminateProcess(int pid);
 
     // Language & Region
     Q_INVOKABLE void setLanguage(const QString &code);
@@ -468,6 +557,9 @@ public:
     static QVariantList parseUsersFromPasswd(const QString &passwdContent, const QString &groupContent,
                                              const QString &currentUser, int avatarRev);
     static QString extractThemeRepoUrl(const QString &input);
+    static QVariantList parseKeybindingsOutput(const QString &output);
+    static QVariantList parseBlockDevicesJson(const QString &jsonOutput);
+    static QVariantList parseProcessesOutput(const QString &output);
 
 signals:
     void busyChanged();
@@ -481,6 +573,9 @@ signals:
     void notificationsChanged();
     void powerChanged();
     void inputChanged();
+    void windowsChanged();
+    void storageChanged();
+    void processesChanged();
     void languageChanged();
     void defaultsChanged();
     void appsChanged();
@@ -512,8 +607,13 @@ private:
     void refreshNotifications();
     void refreshPower();
     void refreshInput();
+    void refreshWindows();
+    void refreshStorage();
+    void refreshProcesses();
     void saveInputLuaOverride();
+    void saveWindowsLuaOverride();
     void applyHyprInputOption(const QString &option, const QString &value);
+    void applyHyprWindowsOption(const QString &option, const QString &value);
     void refreshLanguage();
     void refreshDefaults();
     void refreshApps();
@@ -579,6 +679,7 @@ private:
     // Display
     QVariantList m_monitors;
     QString m_displayMode = "primary";
+    int m_vrrMode = 0;
     bool m_brightnessAvailable = false;
     int m_brightness = 100;
     int m_textSize = 12;
@@ -640,6 +741,35 @@ private:
     bool m_touchpadNaturalScroll = false;
     bool m_touchpadTapToClick = true;
     bool m_touchpadDisableWhileTyping = true;
+    QString m_kbLayout = "us";
+    QString m_kbVariant;
+    int m_repeatRate = 40;
+    int m_repeatDelay = 250;
+    QVariantList m_keybindings;
+
+    // Windows & Effects
+    QString m_workspaceLayout = "dwindle";
+    int m_gapsIn = 5;
+    int m_gapsOut = 10;
+    int m_borderSize = 2;
+    int m_windowRounding = 6;
+    double m_activeOpacity = 1.0;
+    double m_inactiveOpacity = 1.0;
+    bool m_dimInactive = false;
+    bool m_blurEnabled = true;
+    int m_blurSize = 8;
+    int m_blurPasses = 1;
+    bool m_shadowEnabled = true;
+    int m_shadowRange = 16;
+
+    // Storage & Processes
+    QVariantList m_storageVolumes;
+    QVariantList m_blockDevices;
+    double m_swapTotalGb = 0.0;
+    double m_swapUsedGb = 0.0;
+    QString m_loadAverage;
+    QString m_processSortBy = "cpu";
+    QVariantList m_runningProcesses;
 
     // Language & Region
     QString m_currentLanguage = "en";

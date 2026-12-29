@@ -13,10 +13,12 @@
         <file alias="SoundPage.qml">SoundPage.qml</file>
         <file alias="DisplayPage.qml">DisplayPage.qml</file>
         <file alias="AppearancePage.qml">AppearancePage.qml</file>
+        <file alias="WindowsPage.qml">WindowsPage.qml</file>
         <file alias="ShellPage.qml">ShellPage.qml</file>
         <file alias="NotificationsPage.qml">NotificationsPage.qml</file>
         <file alias="PowerPage.qml">PowerPage.qml</file>
         <file alias="InputPage.qml">InputPage.qml</file>
+        <file alias="StoragePage.qml">StoragePage.qml</file>
         <file alias="AppsPage.qml">AppsPage.qml</file>
         <file alias="UsersPage.qml">UsersPage.qml</file>
         <file alias="LanguagePage.qml">LanguagePage.qml</file>
