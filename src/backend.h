@@ -84,6 +84,7 @@ class Backend : public QObject {
     // Appearance
     Q_PROPERTY(QString currentTheme READ currentTheme NOTIFY appearanceChanged)
     Q_PROPERTY(QStringList availableThemes READ availableThemes NOTIFY appearanceChanged)
+    Q_PROPERTY(QVariantList themeEntries READ themeEntries NOTIFY appearanceChanged)
     Q_PROPERTY(QString currentWallpaperPath READ currentWallpaperPath NOTIFY appearanceChanged)
     Q_PROPERTY(QUrl currentWallpaperUrl READ currentWallpaperUrl NOTIFY appearanceChanged)
     Q_PROPERTY(QString currentWallpaperName READ currentWallpaperName NOTIFY appearanceChanged)
@@ -236,6 +237,8 @@ public:
         QString userFaceFile;
         QString hyprBindingsLua;
         QString procLoadavg;
+        QString userThemesDir;
+        QString stockThemesDir;
 
         static Paths defaults();
     };
@@ -304,6 +307,7 @@ public:
 
     QString currentTheme() const { return m_currentTheme; }
     QStringList availableThemes() const { return m_availableThemes; }
+    QVariantList themeEntries() const { return m_themeEntries; }
     QString currentWallpaperPath() const { return m_currentWallpaperPath; }
     QUrl currentWallpaperUrl() const { return m_currentWallpaperUrl; }
     QString currentWallpaperName() const { return m_currentWallpaperName; }
@@ -608,6 +612,8 @@ public:
     static QVariantList parseUsersFromPasswd(const QString &passwdContent, const QString &groupContent,
                                              const QString &currentUser, int avatarRev);
     static QString extractThemeRepoUrl(const QString &input);
+    static QVariantMap inspectThemeEntry(const QString &themeName, const QString &userThemesDir,
+                                         const QString &stockThemesDir);
     static QVariantList parseKeybindingsOutput(const QString &output);
     static QVariantList parseBlockDevicesJson(const QString &jsonOutput);
     static QVariantList parseProcessesOutput(const QString &output);
@@ -751,6 +757,7 @@ private:
     // Appearance
     QString m_currentTheme;
     QStringList m_availableThemes;
+    QVariantList m_themeEntries;
     QString m_currentWallpaperPath;
     QUrl m_currentWallpaperUrl;
     QString m_currentWallpaperName;

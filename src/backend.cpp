@@ -80,6 +80,7 @@ bool isWallpaperFile(const QString &path) {
 
 Backend::Paths Backend::Paths::defaults() {
     const QString home = QDir::homePath();
+    const QString omarchyPath = qEnvironmentVariable("OMARCHY_PATH", QStringLiteral("/usr/share/omarchy"));
     return {
         home + "/.config/omarchy/shell.json",
         home + "/.local/state/omarchy/toggles",
@@ -98,6 +99,8 @@ Backend::Paths Backend::Paths::defaults() {
         home + "/.face",
         home + "/.config/hypr/bindings.lua",
         "/proc/loadavg",
+        home + "/.config/omarchy/themes",
+        omarchyPath + "/themes",
     };
 }
 
@@ -866,6 +869,78 @@ QVariantList Backend::parseUsersFromPasswd(const QString &passwdContent, const Q
     return users;
 }
 
+QVariantMap Backend::inspectThemeEntry(const QString &themeName, const QString &userThemesDir,
+                                       const QString &stockThemesDir) {
+    QVariantMap entry;
+    entry["name"] = themeName;
+    entry["mode"] = QStringLiteral("dark");
+    entry["isLight"] = false;
+    entry["background"] = QString();
+    entry["accent"] = QString();
+
+    const QString slug = themeName.trimmed().toLower().replace(' ', '-');
+    if (slug.isEmpty())
+        return entry;
+
+    QHash<QString, QString> kv;
+    auto readToml = [&kv](const QString &filePath) {
+        QFile f(filePath);
+        if (!f.open(QIODevice::ReadOnly))
+            return;
+        static const QRegularExpression lineRe(
+            QStringLiteral("^\\s*([A-Za-z0-9_]+)\\s*=\\s*(?:\"([^\"]*)\"|'([^']*)'|([^#\\s]+))"));
+        while (!f.atEnd()) {
+            const QString line = QString::fromUtf8(f.readLine());
+            const auto m = lineRe.match(line);
+            if (!m.hasMatch())
+                continue;
+            const QString key = m.captured(1).toLower();
+            QString val = m.captured(2);
+            if (val.isEmpty() && m.capturedStart(3) >= 0)
+                val = m.captured(3);
+            if (val.isEmpty() && m.capturedStart(4) >= 0)
+                val = m.captured(4);
+            if (!val.isEmpty())
+                kv[key] = val.trimmed();
+        }
+    };
+
+    const QString stockDir = stockThemesDir.isEmpty() ? QString() : (stockThemesDir + "/" + slug);
+    const QString userDir = userThemesDir.isEmpty() ? QString() : (userThemesDir + "/" + slug);
+    // Read stock first, then let user overlay override individual keys.
+    if (!stockDir.isEmpty())
+        readToml(stockDir + "/colors.toml");
+    if (!userDir.isEmpty())
+        readToml(userDir + "/colors.toml");
+
+    const QString bgHex = kv.value("background", kv.value("bg", kv.value("color0")));
+    const QString accentHex = kv.value("accent", kv.value("blue", kv.value("color4")));
+    entry["background"] = bgHex;
+    entry["accent"] = accentHex;
+
+    bool isLight = false;
+    const QString explicitMode = kv.value("mode", kv.value("theme_type")).toLower();
+    if (explicitMode == "light") {
+        isLight = true;
+    } else if (explicitMode == "dark") {
+        isLight = false;
+    } else if ((!userDir.isEmpty() && QFileInfo::exists(userDir + "/light.mode"))
+               || (!stockDir.isEmpty() && QFileInfo::exists(stockDir + "/light.mode"))) {
+        isLight = true;
+    } else if (!bgHex.isEmpty()) {
+        const QColor bg(bgHex);
+        if (bg.isValid()) {
+            auto linear = [](double v) { return v <= 0.04045 ? v / 12.92 : std::pow((v + 0.055) / 1.055, 2.4); };
+            const double lum = 0.2126 * linear(bg.redF()) + 0.7152 * linear(bg.greenF()) + 0.0722 * linear(bg.blueF());
+            isLight = lum > 0.45;
+        }
+    }
+
+    entry["isLight"] = isLight;
+    entry["mode"] = isLight ? QStringLiteral("light") : QStringLiteral("dark");
+    return entry;
+}
+
 QString Backend::extractThemeRepoUrl(const QString &input) {
     QString text = input.trimmed();
     if (text.isEmpty() || text.contains('\n') || text.contains('\r'))
@@ -1470,6 +1545,10 @@ void Backend::refreshAppearance() {
     runQuery("omarchy", {"theme", "list"}, [this](const SystemRunner::Result &res) {
         if (res.ok()) {
             m_availableThemes = nonEmptyLines(res.stdoutText);
+            m_themeEntries.clear();
+            m_themeEntries.reserve(m_availableThemes.size());
+            for (const QString &name : m_availableThemes)
+                m_themeEntries << inspectThemeEntry(name, m_paths.userThemesDir, m_paths.stockThemesDir);
             emit appearanceChanged();
         }
     });

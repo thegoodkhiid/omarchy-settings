@@ -259,6 +259,8 @@ Backend::Paths tempPaths(const QTemporaryDir &dir) {
     p.userFaceFile = dir.filePath("home/face.png");
     p.hyprBindingsLua = dir.filePath("config/hypr/bindings.lua");
     p.procLoadavg = dir.filePath("proc/loadavg");
+    p.userThemesDir = dir.filePath("config/omarchy/themes");
+    p.stockThemesDir = dir.filePath("usr/share/omarchy/themes");
     return p;
 }
 
@@ -1222,6 +1224,54 @@ private slots:
         QVERIFY(!qrProvider.requestImage("wifi", &renderedSize, QSize(220, 220)).isNull());
     }
 
+    void themeModeClassificationAndFiltering() {
+        QTemporaryDir dir;
+        const Backend::Paths paths = tempPaths(dir);
+
+        // Explicit dark and light modes in stock themes.
+        write(paths.stockThemesDir + "/tokyo-night/colors.toml",
+              "mode = \"dark\"\nbackground = \"#1a1b26\"\naccent = \"#7aa2f7\"\n");
+        write(paths.stockThemesDir + "/catppuccin-latte/colors.toml",
+              "mode = \"light\"\nbackground = \"#eff1f5\"\naccent = \"#1e66f5\"\n");
+        // Legacy theme with no mode key falls back to background luminance.
+        write(paths.userThemesDir + "/bright-paper/colors.toml",
+              "bg = \"#faf8f5\"\naccent = \"#d20f39\"\n");
+        // Legacy theme detected via light.mode file.
+        write(paths.userThemesDir + "/marker-light/light.mode", "");
+        // User overlay that only overrides accent inherits mode from stock.
+        write(paths.userThemesDir + "/catppuccin-latte/colors.toml",
+              "accent = \"#8839ef\"\n");
+
+        const QVariantMap dark = Backend::inspectThemeEntry("Tokyo Night", paths.userThemesDir, paths.stockThemesDir);
+        QCOMPARE(dark.value("mode").toString(), QString("dark"));
+        QCOMPARE(dark.value("isLight").toBool(), false);
+        QCOMPARE(dark.value("background").toString(), QString("#1a1b26"));
+        QCOMPARE(dark.value("accent").toString(), QString("#7aa2f7"));
+
+        const QVariantMap latte = Backend::inspectThemeEntry("Catppuccin Latte", paths.userThemesDir, paths.stockThemesDir);
+        QCOMPARE(latte.value("mode").toString(), QString("light"));
+        QCOMPARE(latte.value("isLight").toBool(), true);
+        QCOMPARE(latte.value("accent").toString(), QString("#8839ef"));
+
+        const QVariantMap paper = Backend::inspectThemeEntry("Bright Paper", paths.userThemesDir, paths.stockThemesDir);
+        QCOMPARE(paper.value("mode").toString(), QString("light"));
+        QCOMPARE(paper.value("isLight").toBool(), true);
+
+        const QVariantMap marker = Backend::inspectThemeEntry("Marker Light", paths.userThemesDir, paths.stockThemesDir);
+        QCOMPARE(marker.value("mode").toString(), QString("light"));
+        QCOMPARE(marker.value("isLight").toBool(), true);
+
+        FakeSystemRunner runner;
+        seedFakeSystem(runner, paths);
+        runner.stub("omarchy", {"theme", "list"}, "Tokyo Night\nCatppuccin Latte\nBright Paper\n");
+        Backend backend(&runner, paths, false);
+        backend.refreshAll();
+        QCOMPARE(backend.themeEntries().size(), 3);
+        QCOMPARE(backend.themeEntries()[0].toMap().value("mode").toString(), QString("dark"));
+        QCOMPARE(backend.themeEntries()[1].toMap().value("mode").toString(), QString("light"));
+        QCOMPARE(backend.themeEntries()[2].toMap().value("mode").toString(), QString("light"));
+    }
+
     void backendWritesIdleTimersAtomicallyPreservingOtherShellConfig() {
         QTemporaryDir dir;
         FakeSystemRunner runner;
@@ -1486,6 +1536,7 @@ private slots:
         QCOMPARE(pageTitle->property("text").toString(), QString("Wi-Fi & Network"));
         QTest::keyClick(window, Qt::Key_Escape);
         QVERIFY(window->findChild<QObject *>("wifiShareDialog"));
+        QVERIFY(item(window->contentItem(), "themeModeFilterBar"));
 
         // Search finds Plugins under Apps & Plugins and Password under Users & Accounts.
         QTest::keyClick(window, '/');

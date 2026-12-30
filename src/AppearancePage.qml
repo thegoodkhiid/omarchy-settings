@@ -6,6 +6,26 @@ import QtQuick.Layouts
 ColumnLayout {
     id: page
     signal requestInstallTheme()
+    property string themeModeFilter: "all"
+
+    readonly property var filteredThemes: {
+        const entries = backend.themeEntries
+        let out = []
+        for (let i = 0; i < entries.length; ++i) {
+            const e = entries[i]
+            if (page.themeModeFilter === "all" || e.mode === page.themeModeFilter)
+                out.push(e)
+        }
+        return out
+    }
+
+    readonly property int activeFilteredThemeIndex: {
+        for (let i = 0; i < filteredThemes.length; ++i) {
+            if (filteredThemes[i].name === backend.currentTheme)
+                return i
+        }
+        return -1
+    }
 
     Layout.fillWidth: true
     spacing: 12
@@ -219,21 +239,91 @@ ColumnLayout {
     SettingsCard {
         SettingsRow {
             topDivider: false
+            title: qsTr("Theme Style")
+            subtitle: qsTr("Filter installed themes by light or dark appearance.")
+
+            SegmentedBar {
+                objectName: "themeModeFilterBar"
+                currentValue: page.themeModeFilter
+                options: [
+                    { value: "all", label: qsTr("All") },
+                    { value: "dark", label: qsTr("Dark") },
+                    { value: "light", label: qsTr("Light") }
+                ]
+                onSelected: function(v) { page.themeModeFilter = v }
+            }
+        }
+
+        SettingsRow {
             title: qsTr("Active Theme")
             subtitle: qsTr("Choose an Omarchy color palette from the installed themes.")
 
             ComboBox {
                 id: themeBox
                 objectName: "themeComboBox"
-                implicitWidth: 230
+                implicitWidth: 240
                 Material.roundedScale: theme.radius
-                model: backend.availableThemes
-                currentIndex: Math.max(0, backend.availableThemes.indexOf(backend.currentTheme))
-                enabled: backend.availableThemes.length > 0
+                model: page.filteredThemes
+                textRole: "name"
+                currentIndex: page.activeFilteredThemeIndex
+                displayText: {
+                    void translator.language
+                    if (page.filteredThemes.length === 0)
+                        return qsTr("No matching themes")
+                    if (currentIndex >= 0 && currentIndex < page.filteredThemes.length)
+                        return page.filteredThemes[currentIndex].name
+                    return qsTr("Select a theme…")
+                }
+                enabled: page.filteredThemes.length > 0
                 focusPolicy: Qt.NoFocus
                 onActivated: function(idx) {
-                    if (idx >= 0 && idx < backend.availableThemes.length)
-                        backend.setTheme(backend.availableThemes[idx])
+                    if (idx >= 0 && idx < page.filteredThemes.length)
+                        backend.setTheme(page.filteredThemes[idx].name)
+                }
+
+                delegate: ItemDelegate {
+                    required property var modelData
+                    required property int index
+                    width: themeBox.width
+                    highlighted: themeBox.highlightedIndex === index
+
+                    contentItem: RowLayout {
+                        spacing: 10
+
+                        Rectangle {
+                            Layout.preferredWidth: 16
+                            Layout.preferredHeight: 16
+                            radius: 8
+                            color: modelData.background !== ""
+                                   ? modelData.background
+                                   : (modelData.isLight ? "#f4f4f6" : "#1a1b26")
+                            border.width: 1
+                            border.color: theme.light ? Qt.rgba(0, 0, 0, 0.22) : Qt.rgba(1, 1, 1, 0.25)
+
+                            Rectangle {
+                                anchors.centerIn: parent
+                                width: 6
+                                height: 6
+                                radius: 3
+                                color: modelData.accent !== "" ? modelData.accent : theme.accent
+                            }
+                        }
+
+                        Label {
+                            Layout.fillWidth: true
+                            text: modelData.name
+                            font.pixelSize: 13
+                            color: theme.foreground
+                            elide: Text.ElideRight
+                        }
+
+                        Label {
+                            visible: page.themeModeFilter === "all"
+                            text: modelData.isLight ? qsTr("Light") : qsTr("Dark")
+                            font.pixelSize: 11
+                            color: theme.colors.muted
+                        }
+                    }
                 }
             }
         }
