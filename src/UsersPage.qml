@@ -53,22 +53,9 @@ ColumnLayout {
                             elide: Text.ElideRight
                         }
 
-                        Rectangle {
-                            implicitWidth: roleBadgeLbl.implicitWidth + 16
-                            implicitHeight: 22
-                            radius: Math.min(4, theme.radius)
-                            color: backend.userIsAdmin
-                                   ? Qt.alpha(theme.accent, 0.20)
-                                   : Qt.alpha(theme.foreground, 0.08)
-
-                            Label {
-                                id: roleBadgeLbl
-                                anchors.centerIn: parent
-                                text: backend.userIsAdmin ? qsTr("Administrator") : qsTr("Standard")
-                                font.pixelSize: 11
-                                font.weight: Font.DemiBold
-                                color: backend.userIsAdmin ? theme.accent : theme.colors.muted
-                            }
+                        StatusBadge {
+                            text: backend.userIsAdmin ? qsTr("Administrator") : qsTr("Standard")
+                            tone: backend.userIsAdmin ? "accent" : "muted"
                         }
                     }
 
@@ -234,39 +221,17 @@ ColumnLayout {
                                 horizontalAlignment: Text.AlignLeft
                             }
 
-                            Rectangle {
-                                implicitWidth: acctRoleLbl.implicitWidth + 14
-                                implicitHeight: 20
-                                radius: Math.min(4, theme.radius)
-                                color: isAdmin
-                                       ? Qt.alpha(theme.accent, 0.18)
-                                       : Qt.alpha(theme.foreground, 0.08)
-
-                                Label {
-                                    id: acctRoleLbl
-                                    anchors.centerIn: parent
-                                    text: isAdmin ? qsTr("Administrator") : qsTr("Standard")
-                                    font.pixelSize: 10
-                                    font.weight: Font.DemiBold
-                                    color: isAdmin ? theme.accent : theme.colors.muted
-                                }
+                            StatusBadge {
+                                small: true
+                                text: isAdmin ? qsTr("Administrator") : qsTr("Standard")
+                                tone: isAdmin ? "accent" : "muted"
                             }
 
-                            Rectangle {
+                            StatusBadge {
                                 visible: isCurrent
-                                implicitWidth: curUserLbl.implicitWidth + 14
-                                implicitHeight: 20
-                                radius: Math.min(4, theme.radius)
-                                color: Qt.alpha(theme.colors.green || theme.accent, 0.18)
-
-                                Label {
-                                    id: curUserLbl
-                                    anchors.centerIn: parent
-                                    text: qsTr("Current")
-                                    font.pixelSize: 10
-                                    font.weight: Font.DemiBold
-                                    color: theme.colors.green || theme.accent
-                                }
+                                small: true
+                                text: qsTr("Current")
+                                tone: "success"
                             }
                         }
 

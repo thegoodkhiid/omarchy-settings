@@ -21,7 +21,7 @@ ColumnLayout {
             Switch {
                 objectName: "dndSwitch"
                 checked: backend.doNotDisturb
-                focusPolicy: Qt.NoFocus
+                focusPolicy: Qt.TabFocus
                 onToggled: backend.setDoNotDisturb(checked)
             }
         }
@@ -37,7 +37,7 @@ ColumnLayout {
 
             Switch {
                 checked: backend.screensaverEnabled
-                focusPolicy: Qt.NoFocus
+                focusPolicy: Qt.TabFocus
                 onToggled: backend.setScreensaverEnabled(checked)
             }
         }
@@ -48,7 +48,7 @@ ColumnLayout {
 
             Switch {
                 checked: backend.crashCaptureEnabled
-                focusPolicy: Qt.NoFocus
+                focusPolicy: Qt.TabFocus
                 onToggled: backend.setCrashCaptureEnabled(checked)
             }
         }

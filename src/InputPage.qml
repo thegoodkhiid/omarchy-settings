@@ -9,14 +9,16 @@ ColumnLayout {
 
     property string activeTab: "pointer"
     property string bindingQuery: ""
-    readonly property bool hasFocusInput: bindingSearchField.activeFocus
+    readonly property bool hasFocusInput: bindingSearchField.inputActiveFocus
 
     function clearFocus() {
-        bindingSearchField.focus = false
+        bindingSearchField.clearInputFocus()
     }
 
     readonly property var commonLayouts: [
-        "us", "gb", "dk", "de", "fr", "es", "it", "pt", "se", "no", "fi", "nl", "pl", "ca", "us,dk", "us,de", "us,fr"
+        "us", "gb", "dk", "de", "fr", "es", "it", "pt", "se", "no", "fi", "nl", "pl",
+        "ca", "ch", "be", "cz", "br", "latam", "ara", "ru", "ua", "tr", "gr", "il", "jp", "kr",
+        "us,dk", "us,de", "us,fr", "us,ara", "us,ru"
     ]
     readonly property var commonVariants: ["", "intl", "colemak", "dvorak", "nodeadkeys"]
 
@@ -101,7 +103,7 @@ ColumnLayout {
                 title: qsTr("Pointer Speed & Sensitivity")
                 subtitle: {
                     void translator.language
-                    const v = backend.pointerSensitivity
+                    const v = pointerSensitivitySlider.value
                     const formatted = v.toLocaleString(Qt.locale(), "f", 2)
                     return v > 0.001
                            ? qsTr("+%1 (faster)").arg(formatted)
@@ -110,15 +112,15 @@ ColumnLayout {
                               : qsTr("%1 (default)").arg(formatted))
                 }
 
-                Slider {
+                DebouncedSlider {
+                    id: pointerSensitivitySlider
                     objectName: "pointerSensitivitySlider"
                     implicitWidth: 210
                     from: -1.0
                     to: 1.0
                     stepSize: 0.05
-                    value: backend.pointerSensitivity
-                    focusPolicy: Qt.NoFocus
-                    onMoved: backend.setPointerSensitivity(value)
+                    boundValue: backend.pointerSensitivity
+                    onCommitted: function(v) { backend.setPointerSensitivity(v) }
                 }
             }
 
@@ -141,18 +143,18 @@ ColumnLayout {
                 title: qsTr("Mouse Scroll Speed")
                 subtitle: {
                     void translator.language
-                    return qsTr("%1× scroll multiplier").arg(backend.mouseScrollFactor.toLocaleString(Qt.locale(), "f", 1))
+                    return qsTr("%1× scroll multiplier").arg(mouseScrollSlider.value.toLocaleString(Qt.locale(), "f", 1))
                 }
 
-                Slider {
+                DebouncedSlider {
+                    id: mouseScrollSlider
                     objectName: "mouseScrollSlider"
                     implicitWidth: 210
                     from: 0.2
                     to: 3.0
                     stepSize: 0.1
-                    value: backend.mouseScrollFactor
-                    focusPolicy: Qt.NoFocus
-                    onMoved: backend.setMouseScrollFactor(value)
+                    boundValue: backend.mouseScrollFactor
+                    onCommitted: function(v) { backend.setMouseScrollFactor(v) }
                 }
             }
 
@@ -177,7 +179,7 @@ ColumnLayout {
 
                 Switch {
                     checked: backend.mouseLeftHanded
-                    focusPolicy: Qt.NoFocus
+                    focusPolicy: Qt.TabFocus
                     onToggled: backend.setMouseLeftHanded(checked)
                 }
             }
@@ -194,7 +196,7 @@ ColumnLayout {
                 Switch {
                     objectName: "touchpadSwitch"
                     checked: backend.touchpadEnabled
-                    focusPolicy: Qt.NoFocus
+                    focusPolicy: Qt.TabFocus
                     onToggled: backend.setTouchpadEnabled(checked)
                 }
             }
@@ -205,18 +207,18 @@ ColumnLayout {
                 title: qsTr("Touchpad Scroll Speed")
                 subtitle: {
                     void translator.language
-                    return qsTr("%1× scroll multiplier").arg(backend.touchpadScrollFactor.toLocaleString(Qt.locale(), "f", 1))
+                    return qsTr("%1× scroll multiplier").arg(touchpadScrollSlider.value.toLocaleString(Qt.locale(), "f", 1))
                 }
 
-                Slider {
+                DebouncedSlider {
+                    id: touchpadScrollSlider
                     objectName: "touchpadScrollSlider"
                     implicitWidth: 210
                     from: 0.1
                     to: 2.0
                     stepSize: 0.1
-                    value: backend.touchpadScrollFactor
-                    focusPolicy: Qt.NoFocus
-                    onMoved: backend.setTouchpadScrollFactor(value)
+                    boundValue: backend.touchpadScrollFactor
+                    onCommitted: function(v) { backend.setTouchpadScrollFactor(v) }
                 }
             }
 
@@ -245,7 +247,7 @@ ColumnLayout {
 
                 Switch {
                     checked: backend.touchpadTapToClick
-                    focusPolicy: Qt.NoFocus
+                    focusPolicy: Qt.TabFocus
                     onToggled: backend.setTouchpadTapToClick(checked)
                 }
             }
@@ -258,7 +260,7 @@ ColumnLayout {
 
                 Switch {
                     checked: backend.touchpadDisableWhileTyping
-                    focusPolicy: Qt.NoFocus
+                    focusPolicy: Qt.TabFocus
                     onToggled: backend.setTouchpadDisableWhileTyping(checked)
                 }
             }
@@ -269,7 +271,7 @@ ColumnLayout {
 
                 Switch {
                     checked: backend.touchscreenEnabled
-                    focusPolicy: Qt.NoFocus
+                    focusPolicy: Qt.TabFocus
                     onToggled: backend.setTouchscreenEnabled(checked)
                 }
             }
@@ -325,7 +327,7 @@ ColumnLayout {
                     Material.roundedScale: theme.radius
                     model: ensureLayout(backend.kbLayout)
                     currentIndex: Math.max(0, model.indexOf(backend.kbLayout))
-                    focusPolicy: Qt.NoFocus
+                    focusPolicy: Qt.TabFocus
                     onActivated: function(idx) {
                         if (idx >= 0)
                             backend.setKeyboardLayout(layoutCombo.model[idx], backend.kbVariant)
@@ -346,7 +348,7 @@ ColumnLayout {
                         const idx = commonVariants.indexOf(backend.kbVariant)
                         return idx >= 0 ? idx : 0
                     }
-                    focusPolicy: Qt.NoFocus
+                    focusPolicy: Qt.TabFocus
                     onActivated: function(idx) {
                         if (idx >= 0 && idx < commonVariants.length)
                             backend.setKeyboardLayout(backend.kbLayout, commonVariants[idx])
@@ -363,17 +365,17 @@ ColumnLayout {
                 title: qsTr("Key Repeat Rate")
                 subtitle: {
                     void translator.language
-                    return qsTr("%1 keys per second").arg(Number(backend.repeatRate).toLocaleString(Qt.locale(), "f", 0))
+                    return qsTr("%1 keys per second").arg(Number(Math.round(repeatRateSlider.value)).toLocaleString(Qt.locale(), "f", 0))
                 }
 
-                Slider {
+                DebouncedSlider {
+                    id: repeatRateSlider
                     implicitWidth: 210
                     from: 15
                     to: 80
                     stepSize: 5
-                    value: backend.repeatRate
-                    focusPolicy: Qt.NoFocus
-                    onMoved: backend.setRepeatRate(Math.round(value))
+                    boundValue: backend.repeatRate
+                    onCommitted: function(v) { backend.setRepeatRate(Math.round(v)) }
                 }
             }
 
@@ -381,17 +383,17 @@ ColumnLayout {
                 title: qsTr("Key Repeat Delay")
                 subtitle: {
                     void translator.language
-                    return qsTr("%1 ms before repeating").arg(Number(backend.repeatDelay).toLocaleString(Qt.locale(), "f", 0))
+                    return qsTr("%1 ms before repeating").arg(Number(Math.round(repeatDelaySlider.value)).toLocaleString(Qt.locale(), "f", 0))
                 }
 
-                Slider {
+                DebouncedSlider {
+                    id: repeatDelaySlider
                     implicitWidth: 210
                     from: 150
                     to: 600
                     stepSize: 25
-                    value: backend.repeatDelay
-                    focusPolicy: Qt.NoFocus
-                    onMoved: backend.setRepeatDelay(Math.round(value))
+                    boundValue: backend.repeatDelay
+                    onCommitted: function(v) { backend.setRepeatDelay(Math.round(v)) }
                 }
             }
 
@@ -425,59 +427,10 @@ ColumnLayout {
             Layout.topMargin: 4
             spacing: 10
 
-            Rectangle {
-                Layout.fillWidth: true
-                implicitHeight: 34
-                radius: Math.min(6, theme.radius)
-                color: theme.light ? Qt.rgba(0, 0, 0, 0.05) : Qt.rgba(1, 1, 1, 0.06)
-                border.width: 1
-                border.color: bindingSearchField.activeFocus
-                              ? theme.accent
-                              : (theme.light ? Qt.rgba(0, 0, 0, 0.09) : Qt.rgba(1, 1, 1, 0.09))
-
-                RowLayout {
-                    anchors.fill: parent
-                    anchors.leftMargin: 10
-                    anchors.rightMargin: 8
-                    spacing: 6
-
-                    TextInput {
-                        id: bindingSearchField
-                        Layout.fillWidth: true
-                        color: theme.foreground
-                        selectionColor: theme.accent
-                        selectedTextColor: theme.accentForeground
-                        font.pixelSize: 13
-                        clip: true
-                        verticalAlignment: TextInput.AlignVCenter
-                        onTextChanged: page.bindingQuery = text
-
-                        Label {
-                            anchors.fill: parent
-                            verticalAlignment: Text.AlignVCenter
-                            text: qsTr("Search keybindings…")
-                            font.pixelSize: 13
-                            color: theme.colors.muted
-                            visible: bindingSearchField.text === ""
-                        }
-                    }
-
-                    Label {
-                        visible: bindingSearchField.text !== ""
-                        text: "×"
-                        font.pixelSize: 15
-                        color: theme.colors.muted
-
-                        MouseArea {
-                            anchors.fill: parent
-                            cursorShape: Qt.PointingHandCursor
-                            onClicked: {
-                                bindingSearchField.text = ""
-                                bindingSearchField.focus = false
-                            }
-                        }
-                    }
-                }
+            SettingsSearchField {
+                id: bindingSearchField
+                placeholderText: qsTr("Search keybindings…")
+                onTextChanged: page.bindingQuery = text
             }
 
             AccentButton {
@@ -486,6 +439,57 @@ ColumnLayout {
                 text: qsTr("Add Binding…")
                 onClicked: page.requestAddBinding()
             }
+        }
+
+        SectionHeader {
+            visible: backend.customKeybindings.length > 0 && page.bindingQuery.trim() === ""
+            text: qsTr("CUSTOM KEYBINDINGS")
+        }
+
+        SettingsCard {
+            visible: backend.customKeybindings.length > 0 && page.bindingQuery.trim() === ""
+
+            Repeater {
+                model: backend.customKeybindings
+                delegate: SettingsRow {
+                    required property int index
+                    required property var modelData
+
+                    topDivider: index > 0
+                    title: modelData.description
+                    subtitle: modelData.command
+
+                    Rectangle {
+                        implicitWidth: customKeyCapLbl.implicitWidth + 16
+                        implicitHeight: 26
+                        radius: Math.min(5, theme.radius)
+                        color: theme.light ? Qt.rgba(0, 0, 0, 0.06) : Qt.rgba(1, 1, 1, 0.08)
+                        border.width: 1
+                        border.color: theme.light ? Qt.rgba(0, 0, 0, 0.12) : Qt.rgba(1, 1, 1, 0.12)
+
+                        Label {
+                            id: customKeyCapLbl
+                            anchors.centerIn: parent
+                            text: modelData.keys
+                            font.pixelSize: 11
+                            font.family: "monospace"
+                            font.weight: Font.DemiBold
+                            color: theme.accent
+                        }
+                    }
+
+                    AccentButton {
+                        danger: true
+                        text: qsTr("Remove")
+                        onClicked: backend.removeCustomKeybinding(modelData.lineIndex)
+                    }
+                }
+            }
+        }
+
+        SectionHeader {
+            visible: backend.customKeybindings.length > 0 && page.bindingQuery.trim() === ""
+            text: qsTr("ALL KEYBINDINGS")
         }
 
         SettingsCard {

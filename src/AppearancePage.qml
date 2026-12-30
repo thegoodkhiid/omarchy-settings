@@ -275,7 +275,7 @@ ColumnLayout {
                     return qsTr("Select a theme…")
                 }
                 enabled: page.filteredThemes.length > 0
-                focusPolicy: Qt.NoFocus
+                focusPolicy: Qt.TabFocus
                 onActivated: function(idx) {
                     if (idx >= 0 && idx < page.filteredThemes.length)
                         backend.setTheme(page.filteredThemes[idx].name)
@@ -387,7 +387,7 @@ ColumnLayout {
             Switch {
                 objectName: "animationsSwitch"
                 checked: backend.animationsEnabled
-                focusPolicy: Qt.NoFocus
+                focusPolicy: Qt.TabFocus
                 onToggled: backend.setAnimationsEnabled(checked)
             }
         }
@@ -406,7 +406,7 @@ ColumnLayout {
                 Material.roundedScale: theme.radius
                 model: backend.availableFonts
                 currentIndex: Math.max(0, backend.availableFonts.indexOf(backend.currentFont))
-                focusPolicy: Qt.NoFocus
+                focusPolicy: Qt.TabFocus
                 onActivated: function(idx) {
                     if (idx >= 0 && idx < backend.availableFonts.length)
                         backend.setFont(backend.availableFonts[idx])

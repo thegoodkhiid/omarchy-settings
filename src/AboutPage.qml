@@ -81,22 +81,11 @@ ColumnLayout {
                         Layout.topMargin: 4
                         spacing: 8
 
-                        Rectangle {
-                            implicitWidth: osBadge.implicitWidth + 16
-                            implicitHeight: 24
-                            radius: Math.min(4, theme.radius)
-                            color: Qt.alpha(theme.accent, 0.18)
-
-                            Label {
-                                id: osBadge
-                                anchors.centerIn: parent
-                                text: backend.omarchyVersion !== ""
-                                      ? "%1 %2".arg(backend.osName).arg(backend.omarchyVersion)
-                                      : backend.osName
-                                font.pixelSize: 11
-                                font.weight: Font.DemiBold
-                                color: theme.accent
-                            }
+                        StatusBadge {
+                            text: backend.omarchyVersion !== ""
+                                  ? "%1 %2".arg(backend.osName).arg(backend.omarchyVersion)
+                                  : backend.osName
+                            tone: "accent"
                         }
 
                         Label {
@@ -147,23 +136,10 @@ ColumnLayout {
                 implicitHeight: 24
             }
 
-            Rectangle {
+            StatusBadge {
                 visible: backend.updateState === "upToDate" || backend.updateState === "available"
-                implicitWidth: updBadgeLabel.implicitWidth + 16
-                implicitHeight: 24
-                radius: Math.min(4, theme.radius)
-                color: backend.updateState === "upToDate"
-                       ? Qt.alpha(theme.colors.green || theme.accent, 0.20)
-                       : Qt.alpha(theme.accent, 0.20)
-
-                Label {
-                    id: updBadgeLabel
-                    anchors.centerIn: parent
-                    text: backend.updateState === "upToDate" ? qsTr("Up to date") : qsTr("Updates available")
-                    font.pixelSize: 11
-                    font.weight: Font.DemiBold
-                    color: backend.updateState === "upToDate" ? (theme.colors.green || theme.accent) : theme.accent
-                }
+                text: backend.updateState === "upToDate" ? qsTr("Up to date") : qsTr("Updates available")
+                tone: backend.updateState === "upToDate" ? "success" : "accent"
             }
 
             AccentButton {
@@ -307,20 +283,11 @@ ColumnLayout {
                     .arg(backend.memoryTotalGb.toLocaleString(Qt.locale(), "f", 1))
             }
 
-            Rectangle {
+            UsageBar {
                 Layout.preferredWidth: 140
-                Layout.preferredHeight: 8
-                radius: Math.min(4, theme.radius)
-                color: theme.light ? Qt.rgba(0, 0, 0, 0.09) : Qt.rgba(1, 1, 1, 0.10)
-
-                Rectangle {
-                    height: parent.height
-                    width: parent.width * (backend.memoryTotalGb > 0
-                                           ? Math.max(0, Math.min(1, backend.memoryUsedGb / backend.memoryTotalGb))
-                                           : 0)
-                    radius: parent.radius
-                    color: theme.colors.blue || theme.accent
-                }
+                barHeight: 8
+                fraction: backend.memoryTotalGb > 0 ? (backend.memoryUsedGb / backend.memoryTotalGb) : 0
+                fillColor: theme.colors.blue || theme.accent
             }
         }
 
@@ -333,20 +300,11 @@ ColumnLayout {
                     .arg(backend.diskTotalGb.toLocaleString(Qt.locale(), "f", 1))
             }
 
-            Rectangle {
+            UsageBar {
                 Layout.preferredWidth: 140
-                Layout.preferredHeight: 8
-                radius: Math.min(4, theme.radius)
-                color: theme.light ? Qt.rgba(0, 0, 0, 0.09) : Qt.rgba(1, 1, 1, 0.10)
-
-                Rectangle {
-                    height: parent.height
-                    width: parent.width * (backend.diskTotalGb > 0
-                                           ? Math.max(0, Math.min(1, backend.diskUsedGb / backend.diskTotalGb))
-                                           : 0)
-                    radius: parent.radius
-                    color: theme.colors.magenta || theme.accent
-                }
+                barHeight: 8
+                fraction: backend.diskTotalGb > 0 ? (backend.diskUsedGb / backend.diskTotalGb) : 0
+                fillColor: theme.colors.magenta || theme.accent
             }
         }
 

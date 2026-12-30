@@ -7,6 +7,7 @@ ColumnLayout {
     id: page
     signal requestWifiPassword(string ssid)
     signal requestShareWifi(string device, string ssid)
+    signal requestForgetWifi(string ssid)
 
     Layout.fillWidth: true
     spacing: 12
@@ -27,7 +28,7 @@ ColumnLayout {
                 objectName: "wifiSwitch"
                 enabled: backend.wifiAvailable
                 checked: backend.wifiEnabled
-                focusPolicy: Qt.NoFocus
+                focusPolicy: Qt.TabFocus
                 onToggled: backend.setWifiEnabled(checked)
             }
         }
@@ -50,24 +51,24 @@ ColumnLayout {
 
                 topDivider: index > 0
                 title: modelData.connection !== "" ? modelData.connection : modelData.device
-                subtitle: "%1 • %2".arg(modelData.device).arg(modelData.state)
+                subtitle: {
+                    let parts = [modelData.device, modelData.state]
+                    if (isConnected && modelData.ip4 && modelData.ip4 !== "")
+                        parts.push(modelData.ip4)
+                    if (modelData.mac && modelData.mac !== "")
+                        parts.push(modelData.mac)
+                    return parts.join(" • ")
+                }
 
-                Rectangle {
-                    implicitWidth: stateLabel.implicitWidth + 16
-                    implicitHeight: 24
-                    radius: Math.min(4, theme.radius)
-                    color: isConnected
-                           ? Qt.alpha(theme.colors.green || theme.accent, 0.20)
-                           : Qt.alpha(theme.foreground, 0.08)
+                StatusBadge {
+                    text: isConnected ? qsTr("Connected") : qsTr("Disconnected")
+                    tone: isConnected ? "success" : "muted"
+                }
 
-                    Label {
-                        id: stateLabel
-                        anchors.centerIn: parent
-                        text: isConnected ? qsTr("Connected") : qsTr("Disconnected")
-                        font.pixelSize: 11
-                        font.weight: Font.DemiBold
-                        color: isConnected ? (theme.colors.green || theme.accent) : theme.colors.muted
-                    }
+                AccentButton {
+                    visible: isConnected && modelData.ip4 && modelData.ip4 !== ""
+                    text: qsTr("Copy IP")
+                    onClicked: backend.copyText(modelData.ip4, "ipCopied")
                 }
 
                 AccentButton {
@@ -148,23 +149,15 @@ ColumnLayout {
             Layout.fillWidth: true
             implicitHeight: 16
 
-            Rectangle {
+            UsageBar {
                 anchors.left: parent.left
                 anchors.right: parent.right
                 anchors.verticalCenter: parent.verticalCenter
                 anchors.leftMargin: 16
                 anchors.rightMargin: 16
-                height: 4
-                radius: 2
-                color: theme.light ? Qt.rgba(0, 0, 0, 0.08) : Qt.rgba(1, 1, 1, 0.10)
-
-                Rectangle {
-                    height: parent.height
-                    radius: 2
-                    width: Math.max(0, Math.min(parent.width, parent.width * backend.speedTestProgress))
-                    color: theme.accent
-                    Behavior on width { NumberAnimation { duration: 140 } }
-                }
+                barHeight: 4
+                fraction: backend.speedTestProgress
+                animate: true
             }
         }
 
@@ -414,21 +407,16 @@ ColumnLayout {
                         .arg(Number(modelData.signal).toLocaleString(Qt.locale(), "f", 0))
                 }
 
-                Rectangle {
+                StatusBadge {
                     visible: isCurrent
-                    implicitWidth: curLbl.implicitWidth + 16
-                    implicitHeight: 24
-                    radius: Math.min(4, theme.radius)
-                    color: Qt.alpha(theme.colors.green || theme.accent, 0.20)
+                    text: qsTr("Connected")
+                    tone: "success"
+                }
 
-                    Label {
-                        id: curLbl
-                        anchors.centerIn: parent
-                        text: qsTr("Connected")
-                        font.pixelSize: 11
-                        font.weight: Font.DemiBold
-                        color: theme.colors.green || theme.accent
-                    }
+                StatusBadge {
+                    visible: !isCurrent && modelData.saved === true
+                    text: qsTr("Saved")
+                    tone: "info"
                 }
 
                 AccentButton {
@@ -439,11 +427,18 @@ ColumnLayout {
                 }
 
                 AccentButton {
+                    visible: modelData.saved === true
+                    danger: true
+                    text: qsTr("Forget")
+                    onClicked: page.requestForgetWifi(modelData.ssid)
+                }
+
+                AccentButton {
                     visible: !isCurrent
                     highlighted: true
                     text: qsTr("Connect")
                     onClicked: {
-                        if (modelData.secured)
+                        if (modelData.secured && modelData.saved !== true)
                             page.requestWifiPassword(modelData.ssid)
                         else
                             backend.connectWifi(modelData.ssid, "")

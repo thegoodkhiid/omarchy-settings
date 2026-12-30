@@ -52,17 +52,17 @@ ColumnLayout {
             title: qsTr("Inner Gaps")
             subtitle: {
                 void translator.language
-                return qsTr("%1 px between tiled windows").arg(Number(backend.gapsIn).toLocaleString(Qt.locale(), "f", 0))
+                return qsTr("%1 px between tiled windows").arg(Number(Math.round(gapsInSlider.value)).toLocaleString(Qt.locale(), "f", 0))
             }
 
-            Slider {
+            DebouncedSlider {
+                id: gapsInSlider
                 implicitWidth: 210
                 from: 0
                 to: 30
                 stepSize: 1
-                value: backend.gapsIn
-                focusPolicy: Qt.NoFocus
-                onMoved: backend.setGapsIn(Math.round(value))
+                boundValue: backend.gapsIn
+                onCommitted: function(v) { backend.setGapsIn(Math.round(v)) }
             }
         }
 
@@ -70,17 +70,17 @@ ColumnLayout {
             title: qsTr("Outer Gaps")
             subtitle: {
                 void translator.language
-                return qsTr("%1 px around screen edges").arg(Number(backend.gapsOut).toLocaleString(Qt.locale(), "f", 0))
+                return qsTr("%1 px around screen edges").arg(Number(Math.round(gapsOutSlider.value)).toLocaleString(Qt.locale(), "f", 0))
             }
 
-            Slider {
+            DebouncedSlider {
+                id: gapsOutSlider
                 implicitWidth: 210
                 from: 0
                 to: 40
                 stepSize: 1
-                value: backend.gapsOut
-                focusPolicy: Qt.NoFocus
-                onMoved: backend.setGapsOut(Math.round(value))
+                boundValue: backend.gapsOut
+                onCommitted: function(v) { backend.setGapsOut(Math.round(v)) }
             }
         }
 
@@ -88,17 +88,17 @@ ColumnLayout {
             title: qsTr("Border Width")
             subtitle: {
                 void translator.language
-                return qsTr("%1 px").arg(Number(backend.borderSize).toLocaleString(Qt.locale(), "f", 0))
+                return qsTr("%1 px").arg(Number(Math.round(borderSizeSlider.value)).toLocaleString(Qt.locale(), "f", 0))
             }
 
-            Slider {
+            DebouncedSlider {
+                id: borderSizeSlider
                 implicitWidth: 210
                 from: 0
                 to: 8
                 stepSize: 1
-                value: backend.borderSize
-                focusPolicy: Qt.NoFocus
-                onMoved: backend.setBorderSize(Math.round(value))
+                boundValue: backend.borderSize
+                onCommitted: function(v) { backend.setBorderSize(Math.round(v)) }
             }
         }
 
@@ -106,17 +106,17 @@ ColumnLayout {
             title: qsTr("Corner Radius")
             subtitle: {
                 void translator.language
-                return qsTr("%1 px rounding").arg(Number(backend.windowRounding).toLocaleString(Qt.locale(), "f", 0))
+                return qsTr("%1 px rounding").arg(Number(Math.round(roundingSlider.value)).toLocaleString(Qt.locale(), "f", 0))
             }
 
-            Slider {
+            DebouncedSlider {
+                id: roundingSlider
                 implicitWidth: 210
                 from: 0
                 to: 24
                 stepSize: 1
-                value: backend.windowRounding
-                focusPolicy: Qt.NoFocus
-                onMoved: backend.setWindowRounding(Math.round(value))
+                boundValue: backend.windowRounding
+                onCommitted: function(v) { backend.setWindowRounding(Math.round(v)) }
             }
         }
     }
@@ -129,17 +129,17 @@ ColumnLayout {
             title: qsTr("Active Window Opacity")
             subtitle: {
                 void translator.language
-                return qsTr("%1%").arg(Number(Math.round(backend.activeOpacity * 100)).toLocaleString(Qt.locale(), "f", 0))
+                return qsTr("%1%").arg(Number(Math.round(activeOpacitySlider.value * 100)).toLocaleString(Qt.locale(), "f", 0))
             }
 
-            Slider {
+            DebouncedSlider {
+                id: activeOpacitySlider
                 implicitWidth: 210
                 from: 0.5
                 to: 1.0
                 stepSize: 0.05
-                value: backend.activeOpacity
-                focusPolicy: Qt.NoFocus
-                onMoved: backend.setActiveOpacity(value)
+                boundValue: backend.activeOpacity
+                onCommitted: function(v) { backend.setActiveOpacity(v) }
             }
         }
 
@@ -147,17 +147,17 @@ ColumnLayout {
             title: qsTr("Inactive Window Opacity")
             subtitle: {
                 void translator.language
-                return qsTr("%1%").arg(Number(Math.round(backend.inactiveOpacity * 100)).toLocaleString(Qt.locale(), "f", 0))
+                return qsTr("%1%").arg(Number(Math.round(inactiveOpacitySlider.value * 100)).toLocaleString(Qt.locale(), "f", 0))
             }
 
-            Slider {
+            DebouncedSlider {
+                id: inactiveOpacitySlider
                 implicitWidth: 210
                 from: 0.5
                 to: 1.0
                 stepSize: 0.05
-                value: backend.inactiveOpacity
-                focusPolicy: Qt.NoFocus
-                onMoved: backend.setInactiveOpacity(value)
+                boundValue: backend.inactiveOpacity
+                onCommitted: function(v) { backend.setInactiveOpacity(v) }
             }
         }
 
@@ -167,7 +167,7 @@ ColumnLayout {
 
             Switch {
                 checked: backend.dimInactive
-                focusPolicy: Qt.NoFocus
+                focusPolicy: Qt.TabFocus
                 onToggled: backend.setDimInactive(checked)
             }
         }
@@ -183,7 +183,7 @@ ColumnLayout {
 
             Switch {
                 checked: backend.blurEnabled
-                focusPolicy: Qt.NoFocus
+                focusPolicy: Qt.TabFocus
                 onToggled: backend.setBlurEnabled(checked)
             }
         }
@@ -194,17 +194,17 @@ ColumnLayout {
             title: qsTr("Blur Radius")
             subtitle: {
                 void translator.language
-                return qsTr("%1 px").arg(Number(backend.blurSize).toLocaleString(Qt.locale(), "f", 0))
+                return qsTr("%1 px").arg(Number(Math.round(blurSizeSlider.value)).toLocaleString(Qt.locale(), "f", 0))
             }
 
-            Slider {
+            DebouncedSlider {
+                id: blurSizeSlider
                 implicitWidth: 210
                 from: 1
                 to: 20
                 stepSize: 1
-                value: backend.blurSize
-                focusPolicy: Qt.NoFocus
-                onMoved: backend.setBlurSize(Math.round(value))
+                boundValue: backend.blurSize
+                onCommitted: function(v) { backend.setBlurSize(Math.round(v)) }
             }
         }
 
@@ -214,18 +214,18 @@ ColumnLayout {
             title: qsTr("Blur Passes")
             subtitle: {
                 void translator.language
-                return qsTr("%1 passes").arg(Number(backend.blurPasses).toLocaleString(Qt.locale(), "f", 0))
+                return qsTr("%1 passes").arg(Number(Math.round(blurPassesSlider.value)).toLocaleString(Qt.locale(), "f", 0))
             }
 
-            Slider {
+            DebouncedSlider {
+                id: blurPassesSlider
                 implicitWidth: 210
                 from: 1
                 to: 6
                 stepSize: 1
                 snapMode: Slider.SnapAlways
-                value: backend.blurPasses
-                focusPolicy: Qt.NoFocus
-                onMoved: backend.setBlurPasses(Math.round(value))
+                boundValue: backend.blurPasses
+                onCommitted: function(v) { backend.setBlurPasses(Math.round(v)) }
             }
         }
 
@@ -235,7 +235,7 @@ ColumnLayout {
 
             Switch {
                 checked: backend.shadowEnabled
-                focusPolicy: Qt.NoFocus
+                focusPolicy: Qt.TabFocus
                 onToggled: backend.setShadowEnabled(checked)
             }
         }
@@ -246,17 +246,17 @@ ColumnLayout {
             title: qsTr("Shadow Range")
             subtitle: {
                 void translator.language
-                return qsTr("%1 px").arg(Number(backend.shadowRange).toLocaleString(Qt.locale(), "f", 0))
+                return qsTr("%1 px").arg(Number(Math.round(shadowRangeSlider.value)).toLocaleString(Qt.locale(), "f", 0))
             }
 
-            Slider {
+            DebouncedSlider {
+                id: shadowRangeSlider
                 implicitWidth: 210
                 from: 0
                 to: 40
                 stepSize: 2
-                value: backend.shadowRange
-                focusPolicy: Qt.NoFocus
-                onMoved: backend.setShadowRange(Math.round(value))
+                boundValue: backend.shadowRange
+                onCommitted: function(v) { backend.setShadowRange(Math.round(v)) }
             }
         }
     }

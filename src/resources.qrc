@@ -6,6 +6,14 @@
         <file alias="SectionHeader.qml">SectionHeader.qml</file>
         <file alias="SegmentedBar.qml">SegmentedBar.qml</file>
         <file alias="AccentButton.qml">AccentButton.qml</file>
+        <file alias="DebouncedSlider.qml">DebouncedSlider.qml</file>
+        <file alias="SettingsSearchField.qml">SettingsSearchField.qml</file>
+        <file alias="StatusBadge.qml">StatusBadge.qml</file>
+        <file alias="UsageBar.qml">UsageBar.qml</file>
+        <file alias="NetworkDialogs.qml">NetworkDialogs.qml</file>
+        <file alias="UserDialogs.qml">UserDialogs.qml</file>
+        <file alias="SystemDialogs.qml">SystemDialogs.qml</file>
+        <file alias="ShortcutsOverlay.qml">ShortcutsOverlay.qml</file>
         <file alias="CategoryGlyph.qml">CategoryGlyph.qml</file>
         <file alias="UserAvatar.qml">UserAvatar.qml</file>
         <file alias="NetworkPage.qml">NetworkPage.qml</file>

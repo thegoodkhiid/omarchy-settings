@@ -2,19 +2,41 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
 
-// Compact segmented selector styled after macOS and Windows 11 pill controls.
+// Compact segmented selector styled after macOS and Windows 11 pill controls,
+// with keyboard Tab + Left/Right arrow navigation.
 Rectangle {
     id: seg
     property var options: []
     property string currentValue: ""
     signal selected(string value)
 
+    activeFocusOnTab: true
     implicitWidth: row.implicitWidth + 6
     implicitHeight: 34
     radius: Math.min(7, theme.radius)
     color: theme.light ? Qt.rgba(0, 0, 0, 0.055) : Qt.rgba(1, 1, 1, 0.065)
-    border.width: 1
-    border.color: theme.light ? Qt.rgba(0, 0, 0, 0.08) : Qt.rgba(1, 1, 1, 0.08)
+    border.width: activeFocus ? 2 : 1
+    border.color: activeFocus
+                  ? theme.accent
+                  : (theme.light ? Qt.rgba(0, 0, 0, 0.08) : Qt.rgba(1, 1, 1, 0.08))
+
+    function stepOption(delta) {
+        if (!options || options.length === 0)
+            return
+        let idx = 0
+        for (let i = 0; i < options.length; ++i) {
+            if (options[i].value === currentValue) {
+                idx = i
+                break
+            }
+        }
+        const next = Math.max(0, Math.min(options.length - 1, idx + delta))
+        if (options[next].value !== currentValue)
+            selected(options[next].value)
+    }
+
+    Keys.onLeftPressed: stepOption(-1)
+    Keys.onRightPressed: stepOption(1)
 
     RowLayout {
         id: row

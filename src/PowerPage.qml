@@ -4,10 +4,35 @@ import QtQuick.Controls.Material
 import QtQuick.Layouts
 
 ColumnLayout {
+    id: page
     Layout.fillWidth: true
     spacing: 12
 
-    // Hero battery card inspired by Windows 11 & macOS Battery settings
+    Timer {
+        interval: 10000
+        repeat: true
+        running: page.visible
+        onTriggered: backend.refreshBatteryOnly()
+    }
+
+    readonly property var powerProfileOptions: {
+        void translator.language
+        const all = [
+            { value: "power-saver", label: qsTr("Power Saver") },
+            { value: "balanced", label: qsTr("Balanced") },
+            { value: "performance", label: qsTr("Performance") }
+        ]
+        if (!backend.availablePowerProfiles || backend.availablePowerProfiles.length === 0)
+            return all
+        let out = []
+        for (let i = 0; i < all.length; ++i) {
+            if (backend.availablePowerProfiles.indexOf(all[i].value) >= 0)
+                out.push(all[i])
+        }
+        return out.length > 0 ? out : all
+    }
+
+    // Hero battery card
     SettingsCard {
         Item {
             Layout.fillWidth: true
@@ -60,22 +85,14 @@ ColumnLayout {
                     }
                 }
 
-                // Battery bar
-                Rectangle {
+                UsageBar {
                     visible: backend.hasBattery
                     Layout.fillWidth: true
-                    Layout.preferredHeight: 10
-                    radius: Math.min(5, theme.radius)
-                    color: theme.light ? Qt.rgba(0, 0, 0, 0.09) : Qt.rgba(1, 1, 1, 0.10)
-
-                    Rectangle {
-                        height: parent.height
-                        width: parent.width * Math.max(0, Math.min(1, backend.batteryPercent / 100.0))
-                        radius: parent.radius
-                        color: backend.batteryPercent <= 20
+                    barHeight: 10
+                    fraction: backend.batteryPercent / 100.0
+                    fillColor: backend.batteryPercent <= 20
                                ? (theme.colors.red || "#f7768e")
                                : (theme.colors.green || theme.accent)
-                    }
                 }
             }
         }
@@ -91,11 +108,7 @@ ColumnLayout {
 
             SegmentedBar {
                 currentValue: backend.powerProfile
-                options: [
-                    { value: "power-saver", label: qsTr("Power Saver") },
-                    { value: "balanced", label: qsTr("Balanced") },
-                    { value: "performance", label: qsTr("Performance") }
-                ]
+                options: page.powerProfileOptions
                 onSelected: function(v) { backend.setPowerProfile(v) }
             }
         }
@@ -112,7 +125,7 @@ ColumnLayout {
             Switch {
                 objectName: "stayAwakeSwitch"
                 checked: backend.stayAwake
-                focusPolicy: Qt.NoFocus
+                focusPolicy: Qt.TabFocus
                 onToggled: backend.setStayAwake(checked)
             }
         }
@@ -123,7 +136,7 @@ ColumnLayout {
 
             Switch {
                 checked: backend.suspendEnabled
-                focusPolicy: Qt.NoFocus
+                focusPolicy: Qt.TabFocus
                 onToggled: backend.setSuspendEnabled(checked)
             }
         }
@@ -138,9 +151,16 @@ ColumnLayout {
                     { value: "120", label: qsTr("2 min") },
                     { value: "300", label: qsTr("5 min") },
                     { value: "600", label: qsTr("10 min") },
-                    { value: "900", label: qsTr("15 min") }
+                    { value: "900", label: qsTr("15 min") },
+                    { value: "0", label: qsTr("Off") }
                 ]
-                onSelected: function(v) { backend.setIdleTimers(Number(v), backend.idleLockSeconds) }
+                onSelected: function(v) {
+                    const ss = Number(v)
+                    const lock = (ss > 0 && backend.idleLockSeconds > 0 && backend.idleLockSeconds < ss)
+                                 ? ss
+                                 : backend.idleLockSeconds
+                    backend.setIdleTimers(ss, lock)
+                }
             }
         }
 
@@ -154,9 +174,16 @@ ColumnLayout {
                     { value: "300", label: qsTr("5 min") },
                     { value: "600", label: qsTr("10 min") },
                     { value: "900", label: qsTr("15 min") },
-                    { value: "1800", label: qsTr("30 min") }
+                    { value: "1800", label: qsTr("30 min") },
+                    { value: "0", label: qsTr("Off") }
                 ]
-                onSelected: function(v) { backend.setIdleTimers(backend.idleScreensaverSeconds, Number(v)) }
+                onSelected: function(v) {
+                    const lock = Number(v)
+                    const ss = (lock > 0 && backend.idleScreensaverSeconds > lock)
+                               ? lock
+                               : backend.idleScreensaverSeconds
+                    backend.setIdleTimers(ss, lock)
+                }
             }
         }
     }

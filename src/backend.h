@@ -1,9 +1,13 @@
 #pragma once
 
 #include <QColor>
+#include <QDateTime>
+#include <QElapsedTimer>
 #include <QFileSystemWatcher>
+#include <QHash>
 #include <QImage>
 #include <QObject>
+#include <QSet>
 #include <QSize>
 #include <QString>
 #include <QStringList>
@@ -36,6 +40,7 @@ class Backend : public QObject {
     Q_PROPERTY(QString activeNetworkSummary READ activeNetworkSummary NOTIFY networkChanged)
     Q_PROPERTY(QVariantList networkDevices READ networkDevices NOTIFY networkChanged)
     Q_PROPERTY(QVariantList wifiNetworks READ wifiNetworks NOTIFY networkChanged)
+    Q_PROPERTY(QStringList savedWifiProfiles READ savedWifiProfiles NOTIFY networkChanged)
     Q_PROPERTY(QString dnsMode READ dnsMode NOTIFY networkChanged)
     Q_PROPERTY(QString wifiBand READ wifiBand NOTIFY networkChanged)
     Q_PROPERTY(QString speedTestState READ speedTestState NOTIFY speedTestChanged)
@@ -58,8 +63,10 @@ class Backend : public QObject {
     Q_PROPERTY(bool bluetoothAvailable READ bluetoothAvailable NOTIFY bluetoothChanged)
     Q_PROPERTY(bool bluetoothPowered READ bluetoothPowered NOTIFY bluetoothChanged)
     Q_PROPERTY(bool bluetoothDiscoverable READ bluetoothDiscoverable NOTIFY bluetoothChanged)
+    Q_PROPERTY(bool scanningBluetooth READ scanningBluetooth NOTIFY bluetoothChanged)
     Q_PROPERTY(QString bluetoothControllerName READ bluetoothControllerName NOTIFY bluetoothChanged)
     Q_PROPERTY(QVariantList bluetoothDevices READ bluetoothDevices NOTIFY bluetoothChanged)
+    Q_PROPERTY(QVariantList discoveredBluetoothDevices READ discoveredBluetoothDevices NOTIFY bluetoothChanged)
 
     // Sound
     Q_PROPERTY(bool audioAvailable READ audioAvailable NOTIFY soundChanged)
@@ -80,6 +87,8 @@ class Backend : public QObject {
     Q_PROPERTY(int brightness READ brightness NOTIFY displayChanged)
     Q_PROPERTY(int textSize READ textSize NOTIFY displayChanged)
     Q_PROPERTY(bool nightLightEnabled READ nightLightEnabled NOTIFY displayChanged)
+    Q_PROPERTY(int nightLightTemperature READ nightLightTemperature NOTIFY displayChanged)
+    Q_PROPERTY(int displayRevertSeconds READ displayRevertSeconds NOTIFY displayRevertChanged)
 
     // Appearance
     Q_PROPERTY(QString currentTheme READ currentTheme NOTIFY appearanceChanged)
@@ -106,6 +115,12 @@ class Backend : public QObject {
     Q_PROPERTY(QString dockPosition READ dockPosition NOTIFY shellChanged)
     Q_PROPERTY(QString dockVisibility READ dockVisibility NOTIFY shellChanged)
     Q_PROPERTY(bool fullscreenDesktop READ fullscreenDesktop NOTIFY shellChanged)
+
+    // Status Bar Clock Formats
+    Q_PROPERTY(QString clockFormat READ clockFormat NOTIFY clockChanged)
+    Q_PROPERTY(QString clockVerticalFormat READ clockVerticalFormat NOTIFY clockChanged)
+    Q_PROPERTY(bool clockUse12Hour READ clockUse12Hour NOTIFY clockChanged)
+    Q_PROPERTY(bool clockShowSeconds READ clockShowSeconds NOTIFY clockChanged)
 
     // Notifications & Focus
     Q_PROPERTY(bool doNotDisturb READ doNotDisturb NOTIFY notificationsChanged)
@@ -142,6 +157,7 @@ class Backend : public QObject {
     Q_PROPERTY(int repeatRate READ repeatRate NOTIFY inputChanged)
     Q_PROPERTY(int repeatDelay READ repeatDelay NOTIFY inputChanged)
     Q_PROPERTY(QVariantList keybindings READ keybindings NOTIFY inputChanged)
+    Q_PROPERTY(QVariantList customKeybindings READ customKeybindings NOTIFY inputChanged)
 
     // Windows & Effects
     Q_PROPERTY(QString workspaceLayout READ workspaceLayout NOTIFY windowsChanged)
@@ -171,7 +187,9 @@ class Backend : public QObject {
     Q_PROPERTY(QString currentLanguage READ currentLanguage NOTIFY languageChanged)
     Q_PROPERTY(QVariantList availableLanguages READ availableLanguages NOTIFY languageChanged)
     Q_PROPERTY(QString regionFormat READ regionFormat NOTIFY languageChanged)
+    Q_PROPERTY(QVariantList availableRegionFormats READ availableRegionFormats NOTIFY languageChanged)
     Q_PROPERTY(QString timezone READ timezone NOTIFY languageChanged)
+    Q_PROPERTY(QStringList availableTimezones READ availableTimezones NOTIFY languageChanged)
     Q_PROPERTY(bool ntpEnabled READ ntpEnabled NOTIFY languageChanged)
 
     // Default Apps, Installed Apps & Plugins
@@ -262,6 +280,7 @@ public:
     QString activeNetworkSummary() const { return m_activeNetworkSummary; }
     QVariantList networkDevices() const { return m_networkDevices; }
     QVariantList wifiNetworks() const { return m_wifiNetworks; }
+    QStringList savedWifiProfiles() const { return m_savedWifiProfiles; }
     QString dnsMode() const { return m_dnsMode; }
     QString wifiBand() const { return m_wifiBand; }
     QString speedTestState() const { return m_speedTest.state(); }
@@ -284,8 +303,10 @@ public:
     bool bluetoothAvailable() const { return m_bluetoothAvailable; }
     bool bluetoothPowered() const { return m_bluetoothPowered; }
     bool bluetoothDiscoverable() const { return m_bluetoothDiscoverable; }
+    bool scanningBluetooth() const { return m_scanningBluetooth; }
     QString bluetoothControllerName() const { return m_bluetoothControllerName; }
     QVariantList bluetoothDevices() const { return m_bluetoothDevices; }
+    QVariantList discoveredBluetoothDevices() const { return m_discoveredBluetoothDevices; }
 
     bool audioAvailable() const { return m_audioAvailable; }
     int outputVolume() const { return m_outputVolume; }
@@ -304,6 +325,8 @@ public:
     int brightness() const { return m_brightness; }
     int textSize() const { return m_textSize; }
     bool nightLightEnabled() const { return m_nightLightEnabled; }
+    int nightLightTemperature() const { return m_nightLightTemperature; }
+    int displayRevertSeconds() const { return m_displayRevertSeconds; }
 
     QString currentTheme() const { return m_currentTheme; }
     QStringList availableThemes() const { return m_availableThemes; }
@@ -328,6 +351,11 @@ public:
     QString dockPosition() const { return m_dockPosition; }
     QString dockVisibility() const { return m_dockVisibility; }
     bool fullscreenDesktop() const { return m_fullscreenDesktop; }
+
+    QString clockFormat() const { return m_clockFormat; }
+    QString clockVerticalFormat() const { return m_clockVerticalFormat; }
+    bool clockUse12Hour() const { return isClockFormat12Hour(m_clockFormat); }
+    bool clockShowSeconds() const { return clockFormatHasSeconds(m_clockFormat); }
 
     bool doNotDisturb() const { return m_doNotDisturb; }
     bool screensaverEnabled() const { return m_screensaverEnabled; }
@@ -361,6 +389,7 @@ public:
     int repeatRate() const { return m_repeatRate; }
     int repeatDelay() const { return m_repeatDelay; }
     QVariantList keybindings() const { return m_keybindings; }
+    QVariantList customKeybindings() const { return m_customKeybindings; }
 
     QString workspaceLayout() const { return m_workspaceLayout; }
     int gapsIn() const { return m_gapsIn; }
@@ -387,7 +416,9 @@ public:
     QString currentLanguage() const { return m_currentLanguage; }
     QVariantList availableLanguages() const { return m_availableLanguages; }
     QString regionFormat() const { return m_regionFormat; }
+    QVariantList availableRegionFormats() const { return m_availableRegionFormats; }
     QString timezone() const { return m_timezone; }
+    QStringList availableTimezones() const { return m_availableTimezones; }
     bool ntpEnabled() const { return m_ntpEnabled; }
 
     QString defaultBrowser() const { return m_defaultBrowser; }
@@ -433,14 +464,18 @@ public:
 
     // Invokable actions
     Q_INVOKABLE void dismissStatus();
+    Q_INVOKABLE void refreshStartup();
     Q_INVOKABLE void refreshAll();
     Q_INVOKABLE void refreshSection(const QString &sectionId);
+    Q_INVOKABLE void ensureSectionLoaded(const QString &sectionId);
 
     // Network
     Q_INVOKABLE void setWifiEnabled(bool enabled);
     Q_INVOKABLE void scanWifi();
     Q_INVOKABLE void connectWifi(const QString &ssid, const QString &password = {});
+    Q_INVOKABLE void forgetWifiNetwork(const QString &ssid);
     Q_INVOKABLE void disconnectDevice(const QString &device);
+    Q_INVOKABLE void copyText(const QString &text, const QString &statusKey = {});
     Q_INVOKABLE void setDnsMode(const QString &mode);
     Q_INVOKABLE void setWifiBand(const QString &band);
     Q_INVOKABLE void restartService(const QString &service);
@@ -453,8 +488,11 @@ public:
     // Bluetooth
     Q_INVOKABLE void setBluetoothPowered(bool enabled);
     Q_INVOKABLE void setBluetoothDiscoverable(bool enabled);
+    Q_INVOKABLE void scanBluetooth();
     Q_INVOKABLE void connectBluetoothDevice(const QString &address);
     Q_INVOKABLE void disconnectBluetoothDevice(const QString &address);
+    Q_INVOKABLE void pairBluetoothDevice(const QString &address);
+    Q_INVOKABLE void removeBluetoothDevice(const QString &address);
 
     // Sound
     Q_INVOKABLE void setOutputVolume(int percent);
@@ -470,11 +508,14 @@ public:
     Q_INVOKABLE void setTextSize(int size);
     Q_INVOKABLE void resetTextSize();
     Q_INVOKABLE void setNightLightEnabled(bool enabled);
+    Q_INVOKABLE void setNightLightTemperature(int kelvin);
     Q_INVOKABLE void setMonitorScale(const QString &monitor, double scale);
     Q_INVOKABLE void setMonitorRotation(const QString &monitor, int degrees);
     Q_INVOKABLE void setMonitorMode(const QString &monitor, const QString &mode);
     Q_INVOKABLE void setVrrMode(int mode);
     Q_INVOKABLE void setDisplayMode(const QString &mode);
+    Q_INVOKABLE void confirmDisplayChanges();
+    Q_INVOKABLE void revertDisplayChanges();
 
     // Appearance
     Q_INVOKABLE void setTheme(const QString &name);
@@ -498,6 +539,13 @@ public:
     Q_INVOKABLE void setDockVisibility(const QString &visibility);
     Q_INVOKABLE void setFullscreenDesktop(bool enabled);
     Q_INVOKABLE void restartShell();
+
+    // Status Bar Clock Formats
+    Q_INVOKABLE void setClockFormat(const QString &format);
+    Q_INVOKABLE void setClockVerticalFormat(const QString &format);
+    Q_INVOKABLE void setClockUse12Hour(bool use12Hour);
+    Q_INVOKABLE void setClockShowSeconds(bool showSeconds);
+    Q_INVOKABLE QString previewClockFormat(const QString &format) const;
 
     // Notifications & Focus
     Q_INVOKABLE void setDoNotDisturb(bool enabled);
@@ -528,6 +576,7 @@ public:
     Q_INVOKABLE void setRepeatRate(int rate);
     Q_INVOKABLE void setRepeatDelay(int delay);
     Q_INVOKABLE void addCustomKeybinding(const QString &keys, const QString &description, const QString &command);
+    Q_INVOKABLE void removeCustomKeybinding(int index);
 
     // Windows & Effects
     Q_INVOKABLE void setWorkspaceLayout(const QString &layout);
@@ -551,10 +600,14 @@ public:
     Q_INVOKABLE void createSnapshot();
     Q_INVOKABLE void setProcessSortBy(const QString &sortBy);
     Q_INVOKABLE void terminateProcess(int pid);
+    Q_INVOKABLE void refreshProcessesOnly();
+    Q_INVOKABLE void refreshBatteryOnly();
 
     // Language & Region
     Q_INVOKABLE void setLanguage(const QString &code);
     Q_INVOKABLE void setRegionFormat(const QString &code);
+    Q_INVOKABLE void setTimezone(const QString &tz);
+    Q_INVOKABLE void setNtpEnabled(bool enabled);
 
     // Default Apps, Installed Apps & Plugins
     Q_INVOKABLE void setDefaultBrowser(const QString &browser);
@@ -594,9 +647,17 @@ public:
 
     // Pure parsing helpers exposed for thorough unit testing
     static QStringList splitNmcliLine(const QString &line);
-    static QVariantList parseWifiList(const QString &output);
+    static QVariantList parseWifiList(const QString &output, const QSet<QString> &savedProfiles = {});
     static QVariantList parseNetworkDevices(const QString &output);
+    static QHash<QString, QVariantMap> parseDeviceDetails(const QString &output);
+    static QString parseWifiBandStatus(const QString &output);
     static QVariantMap parseWifiShowPassword(const QString &output);
+    static bool isClockFormat12Hour(const QString &format);
+    static bool clockFormatHasSeconds(const QString &format);
+    static QString convertClockFormat12Hour(const QString &format, bool use12Hour);
+    static QString convertClockFormatSeconds(const QString &format, bool showSeconds);
+    static QString formatClockPreview(const QString &format, const QDateTime &dt);
+    static QVariantList parseCustomBindingsLua(const QString &content);
     static QString escapeWifiQrField(const QString &value);
     static QString buildWifiQrPayload(const QString &ssid, const QString &security,
                                       const QString &password, bool hidden = false);
@@ -628,8 +689,10 @@ signals:
     void bluetoothChanged();
     void soundChanged();
     void displayChanged();
+    void displayRevertChanged();
     void appearanceChanged();
     void shellChanged();
+    void clockChanged();
     void notificationsChanged();
     void powerChanged();
     void inputChanged();
@@ -646,6 +709,8 @@ signals:
 private:
     void initWatchers();
     void rearmWatchers();
+    void onWatchedPathChanged(const QString &path);
+    void markSelfWrite();
     void runQuery(const QString &program, const QStringList &args, SystemRunner::Callback callback, int timeoutMs = 10000);
     void runAction(const QString &program, const QStringList &args, const QString &successKey,
                    const QString &refreshTarget, int timeoutMs = 15000);
@@ -656,6 +721,7 @@ private:
     };
     void runSequence(const QList<CommandStep> &steps, const QString &successKey,
                      const QString &refreshTarget, int timeoutMs = 15000);
+    bool launchInTerminal(const QString &presentationCmd, const QStringList &fallbackArgs);
     void setStatus(const QString &key, const QString &detail, bool isError);
 
     void refreshNetwork(bool rescanWifi = false);
@@ -670,9 +736,11 @@ private:
     void refreshWindows();
     void refreshStorage();
     void refreshProcesses();
-    void saveInputLuaOverride();
+    void savePointerLuaOverride();
+    void saveKeyboardLuaOverride();
     void saveWindowsLuaOverride();
-    void applyHyprInputOption(const QString &option, const QString &value);
+    void applyHyprPointerOption(const QString &option, const QString &value);
+    void applyHyprKeyboardOption(const QString &option, const QString &value);
     void applyHyprWindowsOption(const QString &option, const QString &value);
     void refreshLanguage();
     void refreshDefaults();
@@ -685,11 +753,19 @@ private:
     void readLocalToggles();
     void readBatteryInfo();
     void readIdleTimers();
+    void readNightLightConfig();
+    void saveNightLightConfig(int kelvin);
+    void readClockConfig();
+    bool writeClockConfig(const QString &format, const QString &verticalFormat);
+    void readCustomKeybindings();
     void readProcStats();
     void readWallpaperInfo();
     void applyWallpaperWithScaling(const QString &sourcePath, const QString &scalingMode);
     void saveWallpaperState(const QString &sourcePath, const QString &scalingMode);
     void rebuildBluetoothDevices();
+    void mergeNetworkDeviceDetails();
+    void startDisplayRevertCountdown(const QString &kind, const QString &prevDisplayMode,
+                                     const QString &monitor, const QString &prevMode, int prevRotation);
 
     SystemRunner *m_runner = nullptr;
     FilePicker *m_filePicker = nullptr;
@@ -699,6 +775,11 @@ private:
     QFileSystemWatcher m_watcher;
     QTimer m_watchDebounce;
     QTimer m_statusTimer;
+    QElapsedTimer m_selfWriteTimer;
+    bool m_dirtyShell = false;
+    bool m_dirtyTheme = false;
+    bool m_dirtyToggles = false;
+    QSet<QString> m_loadedSections;
 
     int m_pendingOps = 0;
     QString m_statusKey;
@@ -711,7 +792,10 @@ private:
     bool m_scanningWifi = false;
     QString m_activeNetworkSummary;
     QVariantList m_networkDevices;
+    QHash<QString, QVariantMap> m_deviceDetails;
     QVariantList m_wifiNetworks;
+    QStringList m_savedWifiProfiles;
+    QString m_rawWifiListOutput;
     QString m_dnsMode = "DHCP";
     QString m_wifiBand = "auto";
     SpeedTest m_speedTest;
@@ -727,10 +811,13 @@ private:
     bool m_bluetoothAvailable = false;
     bool m_bluetoothPowered = false;
     bool m_bluetoothDiscoverable = false;
+    bool m_scanningBluetooth = false;
     QString m_bluetoothControllerName;
     QVariantMap m_pairedBt;
+    QVariantMap m_allBt;
     QSet<QString> m_connectedBt;
     QVariantList m_bluetoothDevices;
+    QVariantList m_discoveredBluetoothDevices;
 
     // Sound
     bool m_audioAvailable = false;
@@ -753,6 +840,14 @@ private:
     int m_brightness = 100;
     int m_textSize = 12;
     bool m_nightLightEnabled = false;
+    int m_nightLightTemperature = 4000;
+    QTimer m_displayRevertTimer;
+    int m_displayRevertSeconds = 0;
+    QString m_revertKind;
+    QString m_revertDisplayMode;
+    QString m_revertMonitor;
+    QString m_revertMonitorMode;
+    int m_revertMonitorRotation = 0;
 
     // Appearance
     QString m_currentTheme;
@@ -780,6 +875,10 @@ private:
     QString m_dockPosition = "bottom";
     QString m_dockVisibility = "first-app";
     bool m_fullscreenDesktop = false;
+
+    // Status Bar Clock Formats
+    QString m_clockFormat = "dddd HH:mm";
+    QString m_clockVerticalFormat = "HH\n—\nmm";
 
     // Notifications & Focus
     bool m_doNotDisturb = false;
@@ -816,6 +915,7 @@ private:
     int m_repeatRate = 40;
     int m_repeatDelay = 250;
     QVariantList m_keybindings;
+    QVariantList m_customKeybindings;
 
     // Windows & Effects
     QString m_workspaceLayout = "dwindle";
@@ -845,7 +945,9 @@ private:
     QString m_currentLanguage = "en";
     QVariantList m_availableLanguages;
     QString m_regionFormat = "default";
+    QVariantList m_availableRegionFormats;
     QString m_timezone;
+    QStringList m_availableTimezones;
     bool m_ntpEnabled = true;
 
     // Default Apps, Installed Apps & Plugins

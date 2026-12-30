@@ -21,7 +21,7 @@ ColumnLayout {
             Switch {
                 objectName: "barVisibleSwitch"
                 checked: backend.barVisible
-                focusPolicy: Qt.NoFocus
+                focusPolicy: Qt.TabFocus
                 onToggled: backend.setBarVisible(checked)
             }
         }
@@ -105,7 +105,7 @@ ColumnLayout {
 
             Switch {
                 checked: backend.fullscreenDesktop
-                focusPolicy: Qt.NoFocus
+                focusPolicy: Qt.TabFocus
                 onToggled: backend.setFullscreenDesktop(checked)
             }
         }

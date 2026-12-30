@@ -11,10 +11,17 @@ ColumnLayout {
 
     property string activeTab: "storage"
     property string processQuery: ""
-    readonly property bool hasFocusInput: procSearchField.activeFocus
+    readonly property bool hasFocusInput: procSearchField.inputActiveFocus
 
     function clearFocus() {
-        procSearchField.focus = false
+        procSearchField.clearInputFocus()
+    }
+
+    Timer {
+        interval: 3000
+        repeat: true
+        running: page.visible && page.activeTab === "processes"
+        onTriggered: backend.refreshProcessesOnly()
     }
 
     readonly property var filteredProcesses: {
@@ -126,20 +133,10 @@ ColumnLayout {
                                 horizontalAlignment: Text.AlignLeft
                             }
 
-                            Rectangle {
-                                implicitWidth: fsLbl.implicitWidth + 12
-                                implicitHeight: 20
-                                radius: Math.min(4, theme.radius)
-                                color: Qt.alpha(theme.foreground, 0.08)
-
-                                Label {
-                                    id: fsLbl
-                                    anchors.centerIn: parent
-                                    text: modelData.fsType
-                                    font.pixelSize: 10
-                                    font.weight: Font.DemiBold
-                                    color: theme.colors.muted
-                                }
+                            StatusBadge {
+                                small: true
+                                text: modelData.fsType
+                                tone: "muted"
                             }
 
                             Item { Layout.fillWidth: true }
@@ -156,18 +153,11 @@ ColumnLayout {
                             }
                         }
 
-                        Rectangle {
+                        UsageBar {
                             Layout.fillWidth: true
-                            Layout.preferredHeight: 8
-                            radius: Math.min(4, theme.radius)
-                            color: theme.light ? Qt.rgba(0, 0, 0, 0.09) : Qt.rgba(1, 1, 1, 0.10)
-
-                            Rectangle {
-                                height: parent.height
-                                width: parent.width * Math.max(0, Math.min(1, modelData.usedPercent / 100.0))
-                                radius: parent.radius
-                                color: highUsage ? (theme.colors.red || "#f7768e") : theme.accent
-                            }
+                            barHeight: 8
+                            fraction: modelData.usedPercent / 100.0
+                            fillColor: highUsage ? (theme.colors.red || "#f7768e") : theme.accent
                         }
                     }
                 }
@@ -192,20 +182,11 @@ ColumnLayout {
                         .arg(backend.memoryTotalGb.toLocaleString(Qt.locale(), "f", 1))
                 }
 
-                Rectangle {
+                UsageBar {
                     Layout.preferredWidth: 160
-                    Layout.preferredHeight: 8
-                    radius: Math.min(4, theme.radius)
-                    color: theme.light ? Qt.rgba(0, 0, 0, 0.09) : Qt.rgba(1, 1, 1, 0.10)
-
-                    Rectangle {
-                        height: parent.height
-                        width: parent.width * (backend.memoryTotalGb > 0
-                                               ? Math.max(0, Math.min(1, backend.memoryUsedGb / backend.memoryTotalGb))
-                                               : 0)
-                        radius: parent.radius
-                        color: theme.colors.blue || theme.accent
-                    }
+                    barHeight: 8
+                    fraction: backend.memoryTotalGb > 0 ? (backend.memoryUsedGb / backend.memoryTotalGb) : 0
+                    fillColor: theme.colors.blue || theme.accent
                 }
             }
 
@@ -219,20 +200,11 @@ ColumnLayout {
                         .arg(backend.swapTotalGb.toLocaleString(Qt.locale(), "f", 1))
                 }
 
-                Rectangle {
+                UsageBar {
                     Layout.preferredWidth: 160
-                    Layout.preferredHeight: 8
-                    radius: Math.min(4, theme.radius)
-                    color: theme.light ? Qt.rgba(0, 0, 0, 0.09) : Qt.rgba(1, 1, 1, 0.10)
-
-                    Rectangle {
-                        height: parent.height
-                        width: parent.width * (backend.swapTotalGb > 0
-                                               ? Math.max(0, Math.min(1, backend.swapUsedGb / backend.swapTotalGb))
-                                               : 0)
-                        radius: parent.radius
-                        color: theme.colors.magenta || theme.accent
-                    }
+                    barHeight: 8
+                    fraction: backend.swapTotalGb > 0 ? (backend.swapUsedGb / backend.swapTotalGb) : 0
+                    fillColor: theme.colors.magenta || theme.accent
                 }
             }
         }
@@ -292,59 +264,10 @@ ColumnLayout {
             Layout.topMargin: 4
             spacing: 10
 
-            Rectangle {
-                Layout.fillWidth: true
-                implicitHeight: 34
-                radius: Math.min(6, theme.radius)
-                color: theme.light ? Qt.rgba(0, 0, 0, 0.05) : Qt.rgba(1, 1, 1, 0.06)
-                border.width: 1
-                border.color: procSearchField.activeFocus
-                              ? theme.accent
-                              : (theme.light ? Qt.rgba(0, 0, 0, 0.09) : Qt.rgba(1, 1, 1, 0.09))
-
-                RowLayout {
-                    anchors.fill: parent
-                    anchors.leftMargin: 10
-                    anchors.rightMargin: 8
-                    spacing: 6
-
-                    TextInput {
-                        id: procSearchField
-                        Layout.fillWidth: true
-                        color: theme.foreground
-                        selectionColor: theme.accent
-                        selectedTextColor: theme.accentForeground
-                        font.pixelSize: 13
-                        clip: true
-                        verticalAlignment: TextInput.AlignVCenter
-                        onTextChanged: page.processQuery = text
-
-                        Label {
-                            anchors.fill: parent
-                            verticalAlignment: Text.AlignVCenter
-                            text: qsTr("Filter processes by name or PID…")
-                            font.pixelSize: 13
-                            color: theme.colors.muted
-                            visible: procSearchField.text === ""
-                        }
-                    }
-
-                    Label {
-                        visible: procSearchField.text !== ""
-                        text: "×"
-                        font.pixelSize: 15
-                        color: theme.colors.muted
-
-                        MouseArea {
-                            anchors.fill: parent
-                            cursorShape: Qt.PointingHandCursor
-                            onClicked: {
-                                procSearchField.text = ""
-                                procSearchField.focus = false
-                            }
-                        }
-                    }
-                }
+            SettingsSearchField {
+                id: procSearchField
+                placeholderText: qsTr("Filter processes by name or PID…")
+                onTextChanged: page.processQuery = text
             }
 
             SegmentedBar {

@@ -20,19 +20,19 @@ ColumnLayout {
                 void translator.language
                 return backend.outputMuted
                        ? qsTr("Muted")
-                       : qsTr("%1%").arg(Number(backend.outputVolume).toLocaleString(Qt.locale(), "f", 0))
+                       : qsTr("%1%").arg(Number(Math.round(outputVolumeSlider.value)).toLocaleString(Qt.locale(), "f", 0))
             }
 
-            Slider {
+            DebouncedSlider {
+                id: outputVolumeSlider
                 objectName: "outputVolumeSlider"
                 implicitWidth: 210
                 from: 0
                 to: 100
                 stepSize: 1
-                value: backend.outputVolume
+                boundValue: backend.outputVolume
                 enabled: backend.audioAvailable
-                focusPolicy: Qt.NoFocus
-                onMoved: backend.setOutputVolume(Math.round(value))
+                onCommitted: function(v) { backend.setOutputVolume(Math.round(v)) }
             }
 
             AccentButton {
@@ -107,18 +107,18 @@ ColumnLayout {
                 void translator.language
                 return backend.inputMuted
                        ? qsTr("Muted")
-                       : qsTr("%1%").arg(Number(backend.inputVolume).toLocaleString(Qt.locale(), "f", 0))
+                       : qsTr("%1%").arg(Number(Math.round(inputVolumeSlider.value)).toLocaleString(Qt.locale(), "f", 0))
             }
 
-            Slider {
+            DebouncedSlider {
+                id: inputVolumeSlider
                 implicitWidth: 210
                 from: 0
                 to: 100
                 stepSize: 1
-                value: backend.inputVolume
+                boundValue: backend.inputVolume
                 enabled: backend.audioAvailable
-                focusPolicy: Qt.NoFocus
-                onMoved: backend.setInputVolume(Math.round(value))
+                onCommitted: function(v) { backend.setInputVolume(Math.round(v)) }
             }
 
             AccentButton {

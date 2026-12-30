@@ -228,43 +228,15 @@ ColumnLayout {
                         }
                     }
 
-                    // Primary / Secondary badge
-                    Rectangle {
-                        implicitWidth: roleLabel.implicitWidth + 16
-                        implicitHeight: 24
-                        radius: Math.min(4, theme.radius)
-                        color: isPrimary
-                               ? Qt.alpha(theme.accent, 0.20)
-                               : (theme.light ? Qt.rgba(0, 0, 0, 0.08) : Qt.rgba(1, 1, 1, 0.09))
-
-                        Label {
-                            id: roleLabel
-                            anchors.centerIn: parent
-                            text: isPrimary ? qsTr("Primary") : qsTr("Secondary")
-                            font.pixelSize: 11
-                            font.weight: Font.DemiBold
-                            color: isPrimary ? theme.accent : theme.foreground
-                        }
+                    StatusBadge {
+                        text: isPrimary ? qsTr("Primary") : qsTr("Secondary")
+                        tone: isPrimary ? "accent" : "muted"
                     }
 
-                    // Mirrored or Off status pill
-                    Rectangle {
+                    StatusBadge {
                         visible: isMirrored || isDisabled
-                        implicitWidth: monStateLabel.implicitWidth + 16
-                        implicitHeight: 24
-                        radius: Math.min(4, theme.radius)
-                        color: isMirrored
-                               ? Qt.alpha(theme.colors.cyan || theme.accent, 0.20)
-                               : Qt.alpha(theme.foreground, 0.08)
-
-                        Label {
-                            id: monStateLabel
-                            anchors.centerIn: parent
-                            text: isMirrored ? qsTr("Mirrored") : qsTr("Off")
-                            font.pixelSize: 11
-                            font.weight: Font.DemiBold
-                            color: isMirrored ? (theme.colors.cyan || theme.accent) : theme.colors.muted
-                        }
+                        text: isMirrored ? qsTr("Mirrored") : qsTr("Off")
+                        tone: isMirrored ? "cyan" : "muted"
                     }
                 }
             }
@@ -295,7 +267,7 @@ ColumnLayout {
                         }
                         return 0
                     }
-                    focusPolicy: Qt.NoFocus
+                    focusPolicy: Qt.TabFocus
                     onActivated: function(idx) {
                         const modes = modelData.availableModes || []
                         if (idx >= 0 && idx < modes.length)
@@ -310,15 +282,37 @@ ColumnLayout {
                 title: qsTr("Scale")
                 subtitle: qsTr("Adjust logical UI scaling on this monitor.")
 
-                SegmentedBar {
-                    currentValue: scaleKey
-                    options: [
-                        { value: "1.00", label: "1.0×" },
-                        { value: "1.25", label: "1.25×" },
-                        { value: "1.50", label: "1.5×" },
-                        { value: "2.00", label: "2.0×" }
-                    ]
-                    onSelected: function(v) { backend.setMonitorScale(modelData.name, Number(v)) }
+                ComboBox {
+                    id: scaleCombo
+                    readonly property var scaleValues: {
+                        let base = [1.0, 1.25, 1.33, 1.5, 1.6, 1.75, 2.0, 2.5]
+                        const cur = Number(Number(modelData.scale).toFixed(2))
+                        if (cur > 0 && base.indexOf(cur) < 0)
+                            base.push(cur)
+                        base.sort(function(a, b) { return a - b })
+                        return base
+                    }
+                    implicitWidth: 140
+                    Material.roundedScale: theme.radius
+                    model: {
+                        let labels = []
+                        for (let i = 0; i < scaleValues.length; ++i)
+                            labels.push(scaleValues[i] + "×")
+                        return labels
+                    }
+                    currentIndex: {
+                        const cur = Number(Number(modelData.scale).toFixed(2))
+                        for (let i = 0; i < scaleValues.length; ++i) {
+                            if (Math.abs(scaleValues[i] - cur) < 0.015)
+                                return i
+                        }
+                        return 0
+                    }
+                    focusPolicy: Qt.TabFocus
+                    onActivated: function(idx) {
+                        if (idx >= 0 && idx < scaleValues.length)
+                            backend.setMonitorScale(modelData.name, scaleValues[idx])
+                    }
                 }
             }
 
@@ -351,18 +345,18 @@ ColumnLayout {
             title: qsTr("Screen Brightness")
             subtitle: {
                 void translator.language
-                return qsTr("%1%").arg(Number(backend.brightness).toLocaleString(Qt.locale(), "f", 0))
+                return qsTr("%1%").arg(Number(Math.round(brightnessSlider.value)).toLocaleString(Qt.locale(), "f", 0))
             }
 
-            Slider {
+            DebouncedSlider {
+                id: brightnessSlider
                 objectName: "brightnessSlider"
                 implicitWidth: 220
                 from: 5
                 to: 100
                 stepSize: 1
-                value: backend.brightness
-                focusPolicy: Qt.NoFocus
-                onMoved: backend.setBrightness(Math.round(value))
+                boundValue: backend.brightness
+                onCommitted: function(v) { backend.setBrightness(Math.round(v)) }
             }
         }
 
@@ -374,8 +368,47 @@ ColumnLayout {
             Switch {
                 objectName: "nightLightSwitch"
                 checked: backend.nightLightEnabled
-                focusPolicy: Qt.NoFocus
+                focusPolicy: Qt.TabFocus
                 onToggled: backend.setNightLightEnabled(checked)
+            }
+        }
+
+        SettingsRow {
+            title: qsTr("Night Light Intensity")
+            subtitle: {
+                void translator.language
+                const kelvin = Math.round(5500 - nightLightSlider.value)
+                const pct = Math.round((nightLightSlider.value / 3500.0) * 100)
+                return backend.nightLightEnabled
+                       ? qsTr("%1% • %2 K (active)")
+                           .arg(Number(pct).toLocaleString(Qt.locale(), "f", 0))
+                           .arg(Number(kelvin).toLocaleString(Qt.locale(), "f", 0))
+                       : qsTr("%1% • %2 K (applies when enabled)")
+                           .arg(Number(pct).toLocaleString(Qt.locale(), "f", 0))
+                           .arg(Number(kelvin).toLocaleString(Qt.locale(), "f", 0))
+            }
+
+            Label {
+                text: qsTr("Mild")
+                font.pixelSize: 11
+                color: theme.colors.muted
+            }
+
+            DebouncedSlider {
+                id: nightLightSlider
+                objectName: "nightLightIntensitySlider"
+                implicitWidth: 180
+                from: 0
+                to: 3500
+                stepSize: 100
+                boundValue: 5500 - backend.nightLightTemperature
+                onCommitted: function(v) { backend.setNightLightTemperature(Math.round(5500 - v)) }
+            }
+
+            Label {
+                text: qsTr("Warm")
+                font.pixelSize: 11
+                color: theme.colors.muted
             }
         }
 
@@ -404,18 +437,19 @@ ColumnLayout {
             subtitle: {
                 void translator.language
                 return qsTr("%1 px across shell, GTK apps, and terminals")
-                    .arg(Number(backend.textSize).toLocaleString(Qt.locale(), "f", 0))
+                    .arg(Number(Math.round(textSizeSlider.value)).toLocaleString(Qt.locale(), "f", 0))
             }
 
-            Slider {
+            DebouncedSlider {
+                id: textSizeSlider
                 implicitWidth: 180
                 from: 9
                 to: 20
                 stepSize: 1
                 snapMode: Slider.SnapAlways
-                value: backend.textSize
-                focusPolicy: Qt.NoFocus
-                onMoved: backend.setTextSize(Math.round(value))
+                boundValue: backend.textSize
+                debounceMs: 120
+                onCommitted: function(v) { backend.setTextSize(Math.round(v)) }
             }
 
             AccentButton {

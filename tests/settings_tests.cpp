@@ -169,7 +169,7 @@ QMap<QString, bool> translatables(const QString &folder, QStringList *problems) 
 // Deterministic in-memory SystemRunner for unit and UI tests.
 class FakeSystemRunner : public SystemRunner {
 public:
-    QSet<QString> executables{"nmcli", "bluetoothctl", "wpctl", "pactl", "hyprctl",
+    QSet<QString> executables{"nmcli", "bluetoothctl", "wpctl", "pactl", "hyprctl", "bash",
                               "brightnessctl", "powerprofilesctl", "omarchy", "omarchy-shell",
                               "omarchy-hyprland-animations-off", "timedatectl", "hostnamectl", "lspci",
                               "checkupdates", "omarchy-launch-floating-terminal-with-presentation",
@@ -281,10 +281,18 @@ void seedFakeSystem(FakeSystemRunner &runner, const Backend::Paths &paths) {
                 "wlo1:wifi:connected:Studio\\:5G\nlo:loopback:connected:lo\n");
     runner.stub("nmcli", {"-t", "-f", "IN-USE,SSID,SIGNAL,SECURITY", "dev", "wifi", "list", "--rescan", "no"},
                 "*:Studio\\:5G:78:WPA2\n :GuestNet:45:\n");
+    runner.stub("nmcli", {"-t", "-f", "GENERAL.DEVICE,GENERAL.HWADDR,IP4.ADDRESS", "dev", "show"},
+                "GENERAL.DEVICE:wlo1\nGENERAL.HWADDR:AA\\:BB\\:CC\\:DD\\:EE\\:FF\nIP4.ADDRESS[1]:192.168.1.42/24\n");
+    runner.stub("nmcli", {"-t", "-f", "NAME,TYPE", "con", "show"},
+                "Studio\\:5G:802-11-wireless\nHomeSaved:802-11-wireless\nlo:loopback\n");
+    runner.stub("omarchy", {"dns"}, "Cloudflare\n");
+    runner.stub("omarchy", {"network", "band"}, "band\t5\navailable\t2.4 5\nselected\t5\n");
 
     runner.stub("bluetoothctl", {"show"}, "\tName: workstation\n\tPowered: yes\n\tDiscoverable: no\n");
     runner.stub("bluetoothctl", {"devices", "Paired"}, "Device AA:BB:CC:DD:EE:01 Studio Headphones\n");
     runner.stub("bluetoothctl", {"devices", "Connected"}, "Device AA:BB:CC:DD:EE:01 Studio Headphones\n");
+    runner.stub("bluetoothctl", {"devices"},
+                "Device AA:BB:CC:DD:EE:01 Studio Headphones\nDevice AA:BB:CC:DD:EE:02 MX Master 3S\n");
 
     runner.stub("wpctl", {"get-volume", "@DEFAULT_AUDIO_SINK@"}, "Volume: 0.72\n");
     runner.stub("wpctl", {"get-volume", "@DEFAULT_AUDIO_SOURCE@"}, "Volume: 0.50 [MUTED]\n");
@@ -361,7 +369,10 @@ void seedFakeSystem(FakeSystemRunner &runner, const Backend::Paths &paths) {
     runner.stub("omarchy", {"language"}, "en\n");
     runner.stub("omarchy", {"language", "list"}, "English\ten\tEnglish\nDansk\tda\tDanish\n");
     runner.stub("omarchy", {"region", "formats"}, "default\n");
+    runner.stub("omarchy", {"region", "formats", "list"},
+                "en-US\tEnglish (United States)\t11/18/2026 02:30 PM\nen-GB\tEnglish (United Kingdom)\t18/11/26 14:30\n");
     runner.stub("timedatectl", {"show", "-p", "Timezone", "-p", "NTP"}, "Timezone=UTC\nNTP=yes\n");
+    runner.stub("timedatectl", {"list-timezones"}, "UTC\nAmerica/New_York\nEurope/London\n");
 
     runner.stub("omarchy", {"default", "browser"}, "chrome\n");
     runner.stub("omarchy", {"default", "terminal"}, "foot\n");
@@ -730,12 +741,12 @@ private slots:
         QCOMPARE(runner.stdinCalls.first().second, QByteArray("guest:s3cret!\n"));
         QCOMPARE(backend.statusKey(), QString("passwordChanged"));
 
-        // Creating a user invokes pkexec useradd and sets initial password over stdin.
+        // Creating a user invokes a single pkexec elevation for useradd + chpasswd with password on stdin.
         runner.calls.clear();
         runner.stdinCalls.clear();
         backend.createUserAccount("newuser", "New Person", true, "initpass");
-        QVERIFY(runner.calls.contains("pkexec useradd -m -c New Person -G wheel newuser"));
-        QVERIFY(runner.calls.contains("pkexec chpasswd"));
+        QVERIFY(runner.calls.contains("pkexec sh -c useradd \"$@\" && chpasswd _ -m -c New Person -G wheel newuser"));
+        QCOMPARE(runner.stdinCalls.size(), 1);
         QCOMPARE(runner.stdinCalls.first().second, QByteArray("newuser:initpass\n"));
 
         // Safety guard: never delete the currently signed-in user.
@@ -792,17 +803,215 @@ private slots:
         QVERIFY(lua.contains("scroll_factor = 0.90"));
         QVERIFY(lua.contains("tap_to_click = false"));
 
-        // Reset restores defaults and removes the managed override file.
+        // Reset restores pointer defaults and removes settings-input.lua without wiping keyboard overrides.
+        backend.setKeyboardLayout("us,dk", "intl");
+        const QString kbLuaPath = paths.togglesDir + "/hypr/settings-keyboard.lua";
+        QVERIFY(QFileInfo::exists(kbLuaPath));
+
         runner.stub("hyprctl", {"-j", "getoption", "input:sensitivity"}, R"({"float":0.0})");
         runner.stub("hyprctl", {"-j", "getoption", "input:scroll_factor"}, R"({"float":1.0})");
         runner.stub("hyprctl", {"-j", "getoption", "input:touchpad:scroll_factor"}, R"({"float":0.4})");
         runner.calls.clear();
         backend.resetPointerSettings();
         QVERIFY(!QFileInfo::exists(luaPath));
+        QVERIFY(QFileInfo::exists(kbLuaPath));
+        QFile kbf(kbLuaPath);
+        QVERIFY(kbf.open(QIODevice::ReadOnly));
+        const QString kbLua = QString::fromUtf8(kbf.readAll());
+        QVERIFY(kbLua.contains("kb_layout = \"us,dk\""));
+        QVERIFY(kbLua.contains("kb_variant = \"intl\""));
         QCOMPARE(backend.pointerSensitivity(), 0.0);
         QCOMPARE(backend.mouseScrollFactor(), 1.0);
         QCOMPARE(backend.touchpadScrollFactor(), 0.4);
         QVERIFY(runner.calls.contains("hyprctl keyword input:sensitivity 0.00"));
+    }
+
+    void startupLazyLoadsAndNetworkReadsDnsAndBand() {
+        QCOMPARE(Backend::parseWifiBandStatus("band\t5\navailable\t2.4 5\nselected\t5\n"), QString("5"));
+        QCOMPARE(Backend::parseWifiBandStatus("band\t2.4\navailable\t2.4\nselected\tauto\n"), QString("auto"));
+        QCOMPARE(Backend::parseWifiBandStatus("6\n"), QString("6"));
+        QCOMPARE(Backend::parseWifiBandStatus(""), QString("auto"));
+
+        QTemporaryDir dir;
+        FakeSystemRunner runner;
+        const Backend::Paths paths = tempPaths(dir);
+        seedFakeSystem(runner, paths);
+
+        Backend backend(&runner, paths, false);
+        backend.refreshStartup();
+
+        // Startup loads sidebar identity + initial Network page, not heavy inactive pages.
+        QCOMPARE(backend.omarchyVersion(), QString("4.6.3"));
+        QCOMPARE(backend.dnsMode(), QString("Cloudflare"));
+        QCOMPARE(backend.wifiBand(), QString("5"));
+        QCOMPARE(backend.wifiNetworks().size(), 2);
+        QVERIFY(!runner.calls.contains("bluetoothctl show"));
+        QVERIFY(!runner.calls.contains("pactl -f json list sinks"));
+        QVERIFY(!runner.calls.contains("hyprctl monitors all -j"));
+
+        // ensureSectionLoaded loads a section once, then skips duplicate refreshes.
+        runner.calls.clear();
+        backend.ensureSectionLoaded("bluetooth");
+        QVERIFY(runner.calls.contains("bluetoothctl show"));
+        runner.calls.clear();
+        backend.ensureSectionLoaded("bluetooth");
+        QVERIFY(runner.calls.isEmpty());
+
+        // Slider mutations do not trigger redundant full-section re-queries.
+        runner.calls.clear();
+        backend.setOutputVolume(55);
+        QCOMPARE(runner.calls, (QStringList{"wpctl set-volume @DEFAULT_AUDIO_SINK@ 55%"}));
+
+        runner.calls.clear();
+        backend.setBrightness(60);
+        QCOMPARE(runner.calls, (QStringList{"brightnessctl set 60%"}));
+
+        // Changing window corners in Appearance also refreshes Windows when already loaded.
+        backend.ensureSectionLoaded("windows");
+        runner.calls.clear();
+        backend.setWindowCorners("sharp");
+        QVERIFY(runner.calls.contains("omarchy hyprland corners sharp"));
+        QVERIFY(runner.calls.contains("hyprctl -j getoption decoration:rounding"));
+    }
+
+    void statusBarClockFormatsAndRegionTimezone() {
+        QCOMPARE(Backend::isClockFormat12Hour("dddd HH:mm"), false);
+        QCOMPARE(Backend::isClockFormat12Hour("dddd h:mm AP"), true);
+        QCOMPARE(Backend::isClockFormat12Hour("d MMMM 'W'ww yyyy"), false);
+        QCOMPARE(Backend::clockFormatHasSeconds("dddd HH:mm"), false);
+        QCOMPARE(Backend::clockFormatHasSeconds("dddd HH:mm:ss"), true);
+        QCOMPARE(Backend::clockFormatHasSeconds("'Sat' HH:mm"), false);
+
+        QCOMPARE(Backend::convertClockFormat12Hour("dddd HH:mm", true), QString("dddd h:mm AP"));
+        QCOMPARE(Backend::convertClockFormat12Hour("dddd HH:mm:ss", true), QString("dddd h:mm:ss AP"));
+        QCOMPARE(Backend::convertClockFormat12Hour("dddd h:mm AP", false), QString("dddd HH:mm"));
+        QCOMPARE(Backend::convertClockFormat12Hour("dddd h:mm:ss AP", false), QString("dddd HH:mm:ss"));
+        QCOMPARE(Backend::convertClockFormatSeconds("dddd HH:mm", true), QString("dddd HH:mm:ss"));
+        QCOMPARE(Backend::convertClockFormatSeconds("dddd h:mm AP", true), QString("dddd h:mm:ss AP"));
+        QCOMPARE(Backend::convertClockFormatSeconds("dddd h:mm:ss AP", false), QString("dddd h:mm AP"));
+
+        const QDateTime sample(QDate(2026, 1, 7), QTime(14, 5, 9));
+        QVERIFY(Backend::formatClockPreview("'W'ww", sample).contains("W02"));
+
+        QTemporaryDir dir;
+        FakeSystemRunner runner;
+        const Backend::Paths paths = tempPaths(dir);
+        seedFakeSystem(runner, paths);
+        write(paths.shellJson,
+              R"({"bar":{"layout":{"centerEnd":[{"id":"promaa.clock","format":"dddd HH:mm","verticalFormat":"HH\n—\nmm"}]}},"idle":{"lock":600,"screensaver":300}})");
+
+        Backend backend(&runner, paths, false);
+        backend.refreshAll();
+        QCOMPARE(backend.clockFormat(), QString("dddd HH:mm"));
+        QCOMPARE(backend.clockUse12Hour(), false);
+        QCOMPARE(backend.clockShowSeconds(), false);
+
+        // Switching to 12-hour and enabling seconds updates shell.json atomically while preserving other keys.
+        backend.setClockUse12Hour(true);
+        QCOMPARE(backend.clockFormat(), QString("dddd h:mm AP"));
+        QCOMPARE(backend.clockUse12Hour(), true);
+
+        backend.setClockShowSeconds(true);
+        QCOMPARE(backend.clockFormat(), QString("dddd h:mm:ss AP"));
+        QCOMPARE(backend.clockShowSeconds(), true);
+
+        QFile sf(paths.shellJson);
+        QVERIFY(sf.open(QIODevice::ReadOnly));
+        const QJsonObject root = QJsonDocument::fromJson(sf.readAll()).object();
+        QCOMPARE(root.value("idle").toObject().value("lock").toInt(), 600);
+        const QJsonObject clockEntry = root.value("bar").toObject().value("layout").toObject()
+                                           .value("centerEnd").toArray().first().toObject();
+        QCOMPARE(clockEntry.value("id").toString(), QString("promaa.clock"));
+        QCOMPARE(clockEntry.value("format").toString(), QString("dddd h:mm:ss AP"));
+
+        // Interactive timezone, NTP, and regional formats.
+        QCOMPARE(backend.availableRegionFormats().size(), 2);
+        QCOMPARE(backend.availableTimezones().size(), 3);
+        runner.calls.clear();
+        backend.setTimezone("Europe/London");
+        QVERIFY(runner.calls.contains("timedatectl set-timezone Europe/London"));
+        backend.setNtpEnabled(false);
+        QVERIFY(runner.calls.contains("timedatectl set-ntp false"));
+        backend.setRegionFormat("en-GB");
+        QVERIFY(runner.calls.contains("omarchy region formats en-GB"));
+    }
+
+    void networkDetailsBluetoothScanDisplayRevertAndCustomBindingDelete() {
+        QTemporaryDir dir;
+        FakeSystemRunner runner;
+        const Backend::Paths paths = tempPaths(dir);
+        seedFakeSystem(runner, paths);
+
+        Backend backend(&runner, paths, false);
+        backend.refreshAll();
+
+        // Network device IP/MAC details and saved profile direct connect / forget.
+        QCOMPARE(backend.networkDevices().first().toMap().value("ip4").toString(), QString("192.168.1.42"));
+        QCOMPARE(backend.networkDevices().first().toMap().value("mac").toString(), QString("AA:BB:CC:DD:EE:FF"));
+        QVERIFY(backend.savedWifiProfiles().contains("HomeSaved"));
+        runner.calls.clear();
+        backend.connectWifi("HomeSaved", "");
+        QVERIFY(runner.calls.contains("nmcli con up HomeSaved"));
+        backend.forgetWifiNetwork("HomeSaved");
+        QVERIFY(runner.calls.contains("nmcli con delete HomeSaved"));
+
+        // Bluetooth discovered unpaired devices, scan, pair, forget.
+        QCOMPARE(backend.discoveredBluetoothDevices().size(), 1);
+        QCOMPARE(backend.discoveredBluetoothDevices()[0].toMap().value("name").toString(), QString("MX Master 3S"));
+        runner.calls.clear();
+        backend.pairBluetoothDevice("AA:BB:CC:DD:EE:02");
+        QVERIFY(runner.calls.contains("bluetoothctl pair AA:BB:CC:DD:EE:02"));
+        backend.removeBluetoothDevice("AA:BB:CC:DD:EE:01");
+        QVERIFY(runner.calls.contains("bluetoothctl remove AA:BB:CC:DD:EE:01"));
+
+        // Display safe-apply revert countdown starts on mode change and cleanly reverts or confirms.
+        QCOMPARE(backend.displayRevertSeconds(), 0);
+        backend.setMonitorMode("eDP-1", "2560x1600@60");
+        QCOMPARE(backend.displayRevertSeconds(), 15);
+        runner.calls.clear();
+        backend.revertDisplayChanges();
+        QCOMPARE(backend.displayRevertSeconds(), 0);
+        QVERIFY(runner.calls.contains("omarchy hyprland monitor resolution --monitor eDP-1 2560x1600@120"));
+
+        backend.setDisplayMode("duplicate");
+        QCOMPARE(backend.displayRevertSeconds(), 15);
+        backend.confirmDisplayChanges();
+        QCOMPARE(backend.displayRevertSeconds(), 0);
+
+        // Night Light intensity adjusts live when active and persists before activation.
+        QCOMPARE(backend.nightLightEnabled(), true);
+        QCOMPARE(backend.nightLightTemperature(), 4000);
+        runner.calls.clear();
+        backend.setNightLightTemperature(2800);
+        QCOMPARE(backend.nightLightTemperature(), 2800);
+        QVERIFY(std::any_of(runner.calls.begin(), runner.calls.end(), [](const QString &c) {
+            return c.startsWith("bash -c ") && c.endsWith(" _ 2800");
+        }));
+
+        // Turning Night Light off then adjusting intensity saves without invoking hyprsunset yet,
+        // and re-enabling applies the saved custom temperature with detached stdio.
+        runner.stub("omarchy", {"toggle", "nightlight", "--status"}, R"({"enabled":false,"temperature":6500})");
+        backend.setNightLightEnabled(false);
+        QCOMPARE(backend.nightLightEnabled(), false);
+        QCOMPARE(backend.nightLightTemperature(), 2800);
+        runner.calls.clear();
+        backend.setNightLightTemperature(3200);
+        QCOMPARE(backend.nightLightTemperature(), 3200);
+        QVERIFY(runner.calls.isEmpty());
+
+        runner.stub("omarchy", {"toggle", "nightlight", "--status"}, R"({"enabled":true,"temperature":3200})");
+        runner.calls.clear();
+        backend.setNightLightEnabled(true);
+        QVERIFY(std::any_of(runner.calls.begin(), runner.calls.end(), [](const QString &c) {
+            return c.startsWith("bash -c ") && c.contains("</dev/null >/dev/null 2>&1") && c.endsWith(" _ 3200");
+        }));
+
+        // Custom keybinding add + remove rewrites bindings.lua cleanly.
+        backend.addCustomKeybinding("SUPER + SHIFT + S", "Settings", "settings");
+        QCOMPARE(backend.customKeybindings().size(), 1);
+        const int lineIdx = backend.customKeybindings()[0].toMap().value("lineIndex").toInt();
+        backend.removeCustomKeybinding(lineIdx);
+        QCOMPARE(backend.customKeybindings().size(), 0);
     }
 
     void themeInstallParsesUrlsAndCommands() {
@@ -926,6 +1135,8 @@ private slots:
         QCOMPARE(backend.wifiEnabled(), true);
         QCOMPARE(backend.activeNetworkSummary(), QString("Studio:5G"));
         QCOMPARE(backend.wifiNetworks().size(), 2);
+        QCOMPARE(backend.dnsMode(), QString("Cloudflare"));
+        QCOMPARE(backend.wifiBand(), QString("5"));
 
         QCOMPARE(backend.bluetoothAvailable(), true);
         QCOMPARE(backend.bluetoothPowered(), true);
@@ -1537,6 +1748,17 @@ private slots:
         QTest::keyClick(window, Qt::Key_Escape);
         QVERIFY(window->findChild<QObject *>("wifiShareDialog"));
         QVERIFY(item(window->contentItem(), "themeModeFilterBar"));
+        QVERIFY(item(window->contentItem(), "themeComboBox"));
+        QVERIFY(item(window->contentItem(), "nightLightIntensitySlider"));
+        QVERIFY(item(window->contentItem(), "liveClockLabel"));
+        QVERIFY(item(window->contentItem(), "clock12HourBar"));
+        QVERIFY(item(window->contentItem(), "clockSecondsSwitch"));
+
+        // Deep-linking via navigateTo() switches pages and sub-tabs cleanly.
+        QMetaObject::invokeMethod(window, "navigateTo", Q_ARG(QVariant, QString("clock")));
+        QCOMPARE(pageTitle->property("text").toString(), QString("Language & Region"));
+        QMetaObject::invokeMethod(window, "navigateTo", Q_ARG(QVariant, QString("keybindings")));
+        QCOMPARE(pageTitle->property("text").toString(), QString("Input & Devices"));
 
         // Search finds Plugins under Apps & Plugins and Password under Users & Accounts.
         QTest::keyClick(window, '/');

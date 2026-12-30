@@ -16,11 +16,11 @@ ColumnLayout {
     property string appQuery: ""
     property string pluginFilter: "all"
     property string pluginQuery: ""
-    readonly property bool hasFocusInput: appSearchField.activeFocus || pluginSearchField.activeFocus
+    readonly property bool hasFocusInput: appSearchField.inputActiveFocus || pluginSearchField.inputActiveFocus
 
     function clearFocus() {
-        appSearchField.focus = false
-        pluginSearchField.focus = false
+        appSearchField.clearInputFocus()
+        pluginSearchField.clearInputFocus()
     }
 
     Layout.fillWidth: true
@@ -140,7 +140,7 @@ ColumnLayout {
                     Material.roundedScale: theme.radius
                     model: ensureOption(browsers, backend.defaultBrowser)
                     currentIndex: Math.max(0, model.indexOf(backend.defaultBrowser))
-                    focusPolicy: Qt.NoFocus
+                    focusPolicy: Qt.TabFocus
                     onActivated: function(idx) {
                         if (idx >= 0)
                             backend.setDefaultBrowser(browserBox.model[idx])
@@ -158,7 +158,7 @@ ColumnLayout {
                     Material.roundedScale: theme.radius
                     model: ensureOption(terminals, backend.defaultTerminal)
                     currentIndex: Math.max(0, model.indexOf(backend.defaultTerminal))
-                    focusPolicy: Qt.NoFocus
+                    focusPolicy: Qt.TabFocus
                     onActivated: function(idx) {
                         if (idx >= 0)
                             backend.setDefaultTerminal(terminalBox.model[idx])
@@ -176,7 +176,7 @@ ColumnLayout {
                     Material.roundedScale: theme.radius
                     model: ensureOption(editors, backend.defaultEditor)
                     currentIndex: Math.max(0, model.indexOf(backend.defaultEditor))
-                    focusPolicy: Qt.NoFocus
+                    focusPolicy: Qt.TabFocus
                     onActivated: function(idx) {
                         if (idx >= 0)
                             backend.setDefaultEditor(editorBox.model[idx])
@@ -194,7 +194,7 @@ ColumnLayout {
                     Material.roundedScale: theme.radius
                     model: ensureOption(dictations, backend.defaultDictation)
                     currentIndex: Math.max(0, model.indexOf(backend.defaultDictation))
-                    focusPolicy: Qt.NoFocus
+                    focusPolicy: Qt.TabFocus
                     onActivated: function(idx) {
                         if (idx >= 0)
                             backend.setDefaultDictation(dictationBox.model[idx])
@@ -212,7 +212,7 @@ ColumnLayout {
                     Material.roundedScale: theme.radius
                     model: ensureOption(agents, backend.defaultAgent)
                     currentIndex: Math.max(0, model.indexOf(backend.defaultAgent))
-                    focusPolicy: Qt.NoFocus
+                    focusPolicy: Qt.TabFocus
                     onActivated: function(idx) {
                         if (idx >= 0)
                             backend.setDefaultAgent(agentBox.model[idx])
@@ -233,59 +233,10 @@ ColumnLayout {
             Layout.topMargin: 4
             spacing: 10
 
-            Rectangle {
-                Layout.fillWidth: true
-                implicitHeight: 34
-                radius: Math.min(6, theme.radius)
-                color: theme.light ? Qt.rgba(0, 0, 0, 0.05) : Qt.rgba(1, 1, 1, 0.06)
-                border.width: 1
-                border.color: appSearchField.activeFocus
-                              ? theme.accent
-                              : (theme.light ? Qt.rgba(0, 0, 0, 0.09) : Qt.rgba(1, 1, 1, 0.09))
-
-                RowLayout {
-                    anchors.fill: parent
-                    anchors.leftMargin: 10
-                    anchors.rightMargin: 8
-                    spacing: 6
-
-                    TextInput {
-                        id: appSearchField
-                        Layout.fillWidth: true
-                        color: theme.foreground
-                        selectionColor: theme.accent
-                        selectedTextColor: theme.accentForeground
-                        font.pixelSize: 13
-                        clip: true
-                        verticalAlignment: TextInput.AlignVCenter
-                        onTextChanged: page.appQuery = text
-
-                        Label {
-                            anchors.fill: parent
-                            verticalAlignment: Text.AlignVCenter
-                            text: qsTr("Filter installed apps…")
-                            font.pixelSize: 13
-                            color: theme.colors.muted
-                            visible: appSearchField.text === ""
-                        }
-                    }
-
-                    Label {
-                        visible: appSearchField.text !== ""
-                        text: "×"
-                        font.pixelSize: 15
-                        color: theme.colors.muted
-
-                        MouseArea {
-                            anchors.fill: parent
-                            cursorShape: Qt.PointingHandCursor
-                            onClicked: {
-                                appSearchField.text = ""
-                                appSearchField.focus = false
-                            }
-                        }
-                    }
-                }
+            SettingsSearchField {
+                id: appSearchField
+                placeholderText: qsTr("Filter installed apps…")
+                onTextChanged: page.appQuery = text
             }
 
             SegmentedBar {
@@ -318,32 +269,15 @@ ColumnLayout {
                     title: modelData.name
                     subtitle: modelData.comment !== "" ? modelData.comment : modelData.id
 
-                    Rectangle {
-                        implicitWidth: appKindLbl.implicitWidth + 14
-                        implicitHeight: 22
-                        radius: Math.min(4, theme.radius)
-                        color: modelData.kind === "webapp"
-                               ? Qt.alpha(theme.colors.blue || theme.accent, 0.18)
-                               : (modelData.kind === "tui"
-                                  ? Qt.alpha(theme.colors.magenta || theme.accent, 0.18)
-                                  : Qt.alpha(theme.foreground, 0.08))
-
-                        Label {
-                            id: appKindLbl
-                            anchors.centerIn: parent
-                            text: modelData.kind === "webapp"
-                                  ? qsTr("Web App")
-                                  : (modelData.kind === "tui"
-                                     ? qsTr("Terminal")
-                                     : (isUserApp ? qsTr("User") : qsTr("System")))
-                            font.pixelSize: 11
-                            font.weight: Font.DemiBold
-                            color: modelData.kind === "webapp"
-                                   ? (theme.colors.blue || theme.accent)
-                                   : (modelData.kind === "tui"
-                                      ? (theme.colors.magenta || theme.accent)
-                                      : theme.colors.muted)
-                        }
+                    StatusBadge {
+                        text: modelData.kind === "webapp"
+                              ? qsTr("Web App")
+                              : (modelData.kind === "tui"
+                                 ? qsTr("Terminal")
+                                 : (isUserApp ? qsTr("User") : qsTr("System")))
+                        tone: modelData.kind === "webapp"
+                              ? "info"
+                              : (modelData.kind === "tui" ? "magenta" : "muted")
                     }
 
                     AccentButton {
@@ -400,59 +334,10 @@ ColumnLayout {
             Layout.fillWidth: true
             spacing: 10
 
-            Rectangle {
-                Layout.fillWidth: true
-                implicitHeight: 34
-                radius: Math.min(6, theme.radius)
-                color: theme.light ? Qt.rgba(0, 0, 0, 0.05) : Qt.rgba(1, 1, 1, 0.06)
-                border.width: 1
-                border.color: pluginSearchField.activeFocus
-                              ? theme.accent
-                              : (theme.light ? Qt.rgba(0, 0, 0, 0.09) : Qt.rgba(1, 1, 1, 0.09))
-
-                RowLayout {
-                    anchors.fill: parent
-                    anchors.leftMargin: 10
-                    anchors.rightMargin: 8
-                    spacing: 6
-
-                    TextInput {
-                        id: pluginSearchField
-                        Layout.fillWidth: true
-                        color: theme.foreground
-                        selectionColor: theme.accent
-                        selectedTextColor: theme.accentForeground
-                        font.pixelSize: 13
-                        clip: true
-                        verticalAlignment: TextInput.AlignVCenter
-                        onTextChanged: page.pluginQuery = text
-
-                        Label {
-                            anchors.fill: parent
-                            verticalAlignment: Text.AlignVCenter
-                            text: qsTr("Filter plugins…")
-                            font.pixelSize: 13
-                            color: theme.colors.muted
-                            visible: pluginSearchField.text === ""
-                        }
-                    }
-
-                    Label {
-                        visible: pluginSearchField.text !== ""
-                        text: "×"
-                        font.pixelSize: 15
-                        color: theme.colors.muted
-
-                        MouseArea {
-                            anchors.fill: parent
-                            cursorShape: Qt.PointingHandCursor
-                            onClicked: {
-                                pluginSearchField.text = ""
-                                pluginSearchField.focus = false
-                            }
-                        }
-                    }
-                }
+            SettingsSearchField {
+                id: pluginSearchField
+                placeholderText: qsTr("Filter plugins…")
+                onTextChanged: page.pluginQuery = text
             }
 
             SegmentedBar {
@@ -490,22 +375,9 @@ ColumnLayout {
                                  ? "%1 • %2".arg(modelData.id).arg(modelData.kindsText)
                                  : modelData.id)
 
-                    Rectangle {
-                        implicitWidth: plugOriginLbl.implicitWidth + 14
-                        implicitHeight: 22
-                        radius: Math.min(4, theme.radius)
-                        color: isThirdParty
-                               ? Qt.alpha(theme.accent, 0.18)
-                               : Qt.alpha(theme.foreground, 0.08)
-
-                        Label {
-                            id: plugOriginLbl
-                            anchors.centerIn: parent
-                            text: isThirdParty ? qsTr("Installed") : qsTr("Built-in")
-                            font.pixelSize: 11
-                            font.weight: Font.DemiBold
-                            color: isThirdParty ? theme.accent : theme.colors.muted
-                        }
+                    StatusBadge {
+                        text: isThirdParty ? qsTr("Installed") : qsTr("Built-in")
+                        tone: isThirdParty ? "accent" : "muted"
                     }
 
                     AccentButton {
@@ -530,7 +402,7 @@ ColumnLayout {
                     Switch {
                         enabled: modelData.canDisable
                         checked: modelData.enabled
-                        focusPolicy: Qt.NoFocus
+                        focusPolicy: Qt.TabFocus
                         onToggled: backend.setPluginEnabled(modelData.id, checked)
                     }
                 }

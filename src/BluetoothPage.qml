@@ -4,6 +4,9 @@ import QtQuick.Controls.Material
 import QtQuick.Layouts
 
 ColumnLayout {
+    id: page
+    signal requestRemoveBluetooth(string address, string name)
+
     Layout.fillWidth: true
     spacing: 12
 
@@ -14,7 +17,9 @@ ColumnLayout {
             subtitle: backend.bluetoothAvailable
                       ? (backend.bluetoothPowered
                          ? (backend.bluetoothControllerName !== ""
-                            ? qsTr("On — discoverable as %1").arg(backend.bluetoothControllerName)
+                            ? (backend.bluetoothDiscoverable
+                               ? qsTr("On — discoverable as %1").arg(backend.bluetoothControllerName)
+                               : qsTr("On — %1").arg(backend.bluetoothControllerName))
                             : qsTr("On"))
                          : qsTr("Off"))
                       : qsTr("BlueZ (bluetoothctl) was not found")
@@ -23,7 +28,7 @@ ColumnLayout {
                 objectName: "bluetoothSwitch"
                 enabled: backend.bluetoothAvailable
                 checked: backend.bluetoothPowered
-                focusPolicy: Qt.NoFocus
+                focusPolicy: Qt.TabFocus
                 onToggled: backend.setBluetoothPowered(checked)
             }
         }
@@ -35,7 +40,7 @@ ColumnLayout {
 
             Switch {
                 checked: backend.bluetoothDiscoverable
-                focusPolicy: Qt.NoFocus
+                focusPolicy: Qt.TabFocus
                 onToggled: backend.setBluetoothDiscoverable(checked)
             }
         }
@@ -53,7 +58,7 @@ ColumnLayout {
             visible: backend.bluetoothDevices.length === 0
             topDivider: false
             title: qsTr("No paired devices")
-            subtitle: qsTr("Pair headphones, mice, or keyboards with Super+Ctrl+B.")
+            subtitle: qsTr("Scan for nearby devices below to pair headphones, mice, or keyboards.")
         }
 
         Repeater {
@@ -79,6 +84,67 @@ ColumnLayout {
                         else
                             backend.connectBluetoothDevice(modelData.address)
                     }
+                }
+
+                AccentButton {
+                    danger: true
+                    text: qsTr("Forget")
+                    onClicked: page.requestRemoveBluetooth(modelData.address, modelData.name)
+                }
+            }
+        }
+    }
+
+    RowLayout {
+        Layout.fillWidth: true
+        Layout.topMargin: 10
+        visible: backend.bluetoothAvailable && backend.bluetoothPowered
+
+        SectionHeader {
+            Layout.topMargin: 0
+            Layout.bottomMargin: 0
+            text: qsTr("NEARBY DEVICES")
+        }
+
+        BusyIndicator {
+            visible: backend.scanningBluetooth
+            running: backend.scanningBluetooth
+            implicitWidth: 20
+            implicitHeight: 20
+        }
+
+        AccentButton {
+            objectName: "scanBluetoothButton"
+            text: backend.scanningBluetooth ? qsTr("Scanning…") : qsTr("Scan")
+            enabled: !backend.scanningBluetooth
+            onClicked: backend.scanBluetooth()
+        }
+    }
+
+    SettingsCard {
+        visible: backend.bluetoothAvailable && backend.bluetoothPowered
+
+        SettingsRow {
+            visible: backend.discoveredBluetoothDevices.length === 0
+            topDivider: false
+            title: qsTr("No nearby devices found")
+            subtitle: qsTr("Put your accessory in pairing mode and click Scan.")
+        }
+
+        Repeater {
+            model: backend.discoveredBluetoothDevices
+            delegate: SettingsRow {
+                required property int index
+                required property var modelData
+
+                topDivider: index > 0
+                title: modelData.name
+                subtitle: modelData.address
+
+                AccentButton {
+                    highlighted: true
+                    text: qsTr("Pair")
+                    onClicked: backend.pairBluetoothDevice(modelData.address)
                 }
             }
         }
