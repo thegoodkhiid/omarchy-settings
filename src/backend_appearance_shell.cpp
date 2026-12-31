@@ -634,71 +634,48 @@ void Backend::readClockConfig() {
 }
 
 bool Backend::writeClockConfig(const QString &format, const QString &verticalFormat) {
-    if (m_paths.shellJson.isEmpty())
-        return false;
+    return updateShellJson([&format, &verticalFormat](QJsonObject &root) {
+        QJsonObject bar = root.value("bar").toObject();
+        QJsonObject layout = bar.value("layout").toObject();
+        static const QStringList zones{"left", "centerBegin", "center", "centerEnd", "right"};
+        bool updatedAny = false;
 
-    QJsonObject root;
-    if (QFile existing(m_paths.shellJson); existing.open(QIODevice::ReadOnly)) {
-        const QJsonDocument parsed = QJsonDocument::fromJson(existing.readAll());
-        if (parsed.isObject())
-            root = parsed.object();
-    }
-
-    QJsonObject bar = root.value("bar").toObject();
-    QJsonObject layout = bar.value("layout").toObject();
-    static const QStringList zones{"left", "centerBegin", "center", "centerEnd", "right"};
-    bool updatedAny = false;
-
-    for (const QString &zone : zones) {
-        if (!layout.contains(zone) || !layout.value(zone).isArray())
-            continue;
-        QJsonArray arr = layout.value(zone).toArray();
-        bool changedZone = false;
-        for (int i = 0; i < arr.size(); ++i) {
-            QJsonObject obj = arr[i].toObject();
-            if (isClockWidgetId(obj.value("id").toString())) {
-                if (!format.isEmpty())
-                    obj["format"] = format;
-                if (!verticalFormat.isEmpty())
-                    obj["verticalFormat"] = verticalFormat;
-                arr[i] = obj;
-                changedZone = true;
-                updatedAny = true;
+        for (const QString &zone : zones) {
+            if (!layout.contains(zone) || !layout.value(zone).isArray())
+                continue;
+            QJsonArray arr = layout.value(zone).toArray();
+            bool changedZone = false;
+            for (int i = 0; i < arr.size(); ++i) {
+                QJsonObject obj = arr[i].toObject();
+                if (isClockWidgetId(obj.value("id").toString())) {
+                    if (!format.isEmpty())
+                        obj["format"] = format;
+                    if (!verticalFormat.isEmpty())
+                        obj["verticalFormat"] = verticalFormat;
+                    arr[i] = obj;
+                    changedZone = true;
+                    updatedAny = true;
+                }
             }
+            if (changedZone)
+                layout[zone] = arr;
         }
-        if (changedZone)
-            layout[zone] = arr;
-    }
 
-    if (!updatedAny) {
-        QJsonArray center = layout.value("center").toArray();
-        QJsonObject clockObj;
-        clockObj["id"] = QStringLiteral("omarchy.clock");
-        if (!format.isEmpty())
-            clockObj["format"] = format;
-        if (!verticalFormat.isEmpty())
-            clockObj["verticalFormat"] = verticalFormat;
-        center.append(clockObj);
-        layout["center"] = center;
-    }
+        if (!updatedAny) {
+            QJsonArray center = layout.value("center").toArray();
+            QJsonObject clockObj;
+            clockObj["id"] = QStringLiteral("omarchy.clock");
+            if (!format.isEmpty())
+                clockObj["format"] = format;
+            if (!verticalFormat.isEmpty())
+                clockObj["verticalFormat"] = verticalFormat;
+            center.append(clockObj);
+            layout["center"] = center;
+        }
 
-    bar["layout"] = layout;
-    root["bar"] = bar;
-
-    QDir().mkpath(QFileInfo(m_paths.shellJson).absolutePath());
-    markSelfWrite();
-    QSaveFile out(m_paths.shellJson);
-    out.setDirectWriteFallback(false);
-    if (!out.open(QIODevice::WriteOnly)) {
-        setStatus("actionFailed", out.errorString(), true);
-        return false;
-    }
-    out.write(QJsonDocument(root).toJson(QJsonDocument::Indented));
-    if (!out.commit()) {
-        setStatus("actionFailed", out.errorString(), true);
-        return false;
-    }
-    return true;
+        bar["layout"] = layout;
+        root["bar"] = bar;
+    });
 }
 
 void Backend::setClockFormat(const QString &format) {
@@ -934,30 +911,14 @@ void Backend::setIdleTimers(int screensaverSeconds, int lockSeconds) {
     screensaverSeconds = std::max(0, screensaverSeconds);
     lockSeconds = std::max(0, lockSeconds);
 
-    QJsonObject root;
-    if (QFile existing(m_paths.shellJson); existing.open(QIODevice::ReadOnly)) {
-        const QJsonDocument parsed = QJsonDocument::fromJson(existing.readAll());
-        if (parsed.isObject())
-            root = parsed.object();
-    }
-    QJsonObject idle = root.value("idle").toObject();
-    idle["screensaver"] = screensaverSeconds;
-    idle["lock"] = lockSeconds;
-    root["idle"] = idle;
-
-    QDir().mkpath(QFileInfo(m_paths.shellJson).absolutePath());
-    markSelfWrite();
-    QSaveFile out(m_paths.shellJson);
-    out.setDirectWriteFallback(false);
-    if (!out.open(QIODevice::WriteOnly)) {
-        setStatus("actionFailed", out.errorString(), true);
+    const bool saved = updateShellJson([screensaverSeconds, lockSeconds](QJsonObject &root) {
+        QJsonObject idle = root.value("idle").toObject();
+        idle["screensaver"] = screensaverSeconds;
+        idle["lock"] = lockSeconds;
+        root["idle"] = idle;
+    });
+    if (!saved)
         return;
-    }
-    out.write(QJsonDocument(root).toJson(QJsonDocument::Indented));
-    if (!out.commit()) {
-        setStatus("actionFailed", out.errorString(), true);
-        return;
-    }
 
     m_idleScreensaverSeconds = screensaverSeconds;
     m_idleLockSeconds = lockSeconds;

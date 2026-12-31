@@ -308,29 +308,11 @@ void Backend::readNightLightConfig() {
 }
 
 void Backend::saveNightLightConfig(int kelvin) {
-    if (m_paths.shellJson.isEmpty())
-        return;
-    QJsonObject root;
-    if (QFile existing(m_paths.shellJson); existing.open(QIODevice::ReadOnly)) {
-        const QJsonDocument parsed = QJsonDocument::fromJson(existing.readAll());
-        if (parsed.isObject())
-            root = parsed.object();
-    }
-    QJsonObject nl = root.value("nightlight").toObject();
-    nl["temperature"] = kelvin;
-    root["nightlight"] = nl;
-
-    QDir().mkpath(QFileInfo(m_paths.shellJson).absolutePath());
-    markSelfWrite();
-    QSaveFile out(m_paths.shellJson);
-    out.setDirectWriteFallback(false);
-    if (!out.open(QIODevice::WriteOnly)) {
-        setStatus("actionFailed", out.errorString(), true);
-        return;
-    }
-    out.write(QJsonDocument(root).toJson(QJsonDocument::Indented));
-    if (!out.commit())
-        setStatus("actionFailed", out.errorString(), true);
+    updateShellJson([kelvin](QJsonObject &root) {
+        QJsonObject nl = root.value("nightlight").toObject();
+        nl["temperature"] = kelvin;
+        root["nightlight"] = nl;
+    });
 }
 
 void Backend::refreshDisplay() {
@@ -588,7 +570,9 @@ void Backend::setMonitorMode(const QString &monitor, const QString &mode) {
 void Backend::setVrrMode(int mode) {
     m_vrrMode = std::clamp(mode, 0, 2);
     emit displayChanged();
-    runAction("hyprctl", {"keyword", "misc:vrr", QString::number(m_vrrMode)}, "saved", "display");
+    runAction("hyprctl",
+              {"eval", QStringLiteral("hl.config({ misc = { vrr = %1 } })").arg(m_vrrMode)},
+              "saved", "display");
 }
 
 void Backend::setDisplayMode(const QString &mode) {
@@ -597,15 +581,36 @@ void Backend::setDisplayMode(const QString &mode) {
     if (mode != "primary" && mode != "duplicate" && mode != "extend" && mode != "secondary")
         return;
 
+    static const QRegularExpression safeOutputRe(QStringLiteral("^[A-Za-z0-9._-]+$"));
+    auto monitorEnableExpr = [](const QString &output) {
+        return QStringLiteral("hl.monitor({ output = \"%1\", disabled = false, mode = \"preferred\", position = \"auto\", scale = 1 })")
+            .arg(output);
+    };
+    auto monitorMirrorExpr = [](const QString &output, const QString &mirrorOf) {
+        return QStringLiteral("hl.monitor({ output = \"%1\", disabled = false, mode = \"preferred\", position = \"auto\", scale = 1, mirror = \"%2\" })")
+            .arg(output, mirrorOf);
+    };
+    auto monitorDisableExpr = [](const QString &output) {
+        return QStringLiteral("hl.monitor({ output = \"%1\", disabled = true })").arg(output);
+    };
+
     const QString prevMode = m_displayMode;
     const QVariantMap primary = m_monitors[0].toMap();
     const QString primaryName = primary.value("name").toString();
+    if (!safeOutputRe.match(primaryName).hasMatch()) {
+        setStatus("actionFailed", QStringLiteral("Invalid display output name"), true);
+        return;
+    }
     const bool primaryInternal = primary.value("isInternal").toBool();
     QStringList secondaries;
     QStringList disabledSecondaries;
     for (int i = 1; i < m_monitors.size(); ++i) {
         const QVariantMap sec = m_monitors[i].toMap();
         const QString name = sec.value("name").toString();
+        if (!safeOutputRe.match(name).hasMatch()) {
+            setStatus("actionFailed", QStringLiteral("Invalid display output name"), true);
+            return;
+        }
         secondaries << name;
         if (sec.value("disabled").toBool())
             disabledSecondaries << name;
@@ -622,40 +627,40 @@ void Backend::setDisplayMode(const QString &mode) {
             steps << CommandStep{"omarchy", {"hyprland", "monitor", "internal", "mirror", "off"}, true};
             steps << CommandStep{"omarchy", {"hyprland", "monitor", "internal", "on"}, true};
             for (const QString &sec : disabledSecondaries)
-                steps << CommandStep{"hyprctl", {"keyword", "monitor", sec + ",preferred,auto,1"}, false};
+                steps << CommandStep{"hyprctl", {"eval", monitorEnableExpr(sec)}, false};
         } else {
-            steps << CommandStep{"hyprctl", {"keyword", "monitor", primaryName + ",preferred,auto,1"}, false};
+            steps << CommandStep{"hyprctl", {"eval", monitorEnableExpr(primaryName)}, false};
             for (const QString &sec : secondaries)
-                steps << CommandStep{"hyprctl", {"keyword", "monitor", sec + ",preferred,auto,1"}, false};
+                steps << CommandStep{"hyprctl", {"eval", monitorEnableExpr(sec)}, false};
         }
     } else if (mode == "duplicate") {
         if (primaryInternal) {
             for (const QString &sec : disabledSecondaries)
-                steps << CommandStep{"hyprctl", {"keyword", "monitor", sec + ",preferred,auto,1"}, true};
+                steps << CommandStep{"hyprctl", {"eval", monitorEnableExpr(sec)}, true};
             steps << CommandStep{"omarchy", {"hyprland", "monitor", "internal", "on"}, true};
             steps << CommandStep{"omarchy", {"hyprland", "monitor", "internal", "mirror", "on"}, false};
         } else {
-            steps << CommandStep{"hyprctl", {"keyword", "monitor", primaryName + ",preferred,auto,1"}, false};
+            steps << CommandStep{"hyprctl", {"eval", monitorEnableExpr(primaryName)}, false};
             for (const QString &sec : secondaries)
-                steps << CommandStep{"hyprctl", {"keyword", "monitor", sec + ",preferred,auto,1,mirror," + primaryName}, false};
+                steps << CommandStep{"hyprctl", {"eval", monitorMirrorExpr(sec, primaryName)}, false};
         }
     } else if (mode == "primary") {
         if (primaryInternal) {
             steps << CommandStep{"omarchy", {"hyprland", "monitor", "internal", "mirror", "off"}, true};
             steps << CommandStep{"omarchy", {"hyprland", "monitor", "internal", "on"}, true};
         } else {
-            steps << CommandStep{"hyprctl", {"keyword", "monitor", primaryName + ",preferred,auto,1"}, false};
+            steps << CommandStep{"hyprctl", {"eval", monitorEnableExpr(primaryName)}, false};
         }
         for (const QString &sec : secondaries)
-            steps << CommandStep{"hyprctl", {"keyword", "monitor", sec + ",disable"}, false};
+            steps << CommandStep{"hyprctl", {"eval", monitorDisableExpr(sec)}, false};
     } else if (mode == "secondary") {
         for (const QString &sec : disabledSecondaries)
-            steps << CommandStep{"hyprctl", {"keyword", "monitor", sec + ",preferred,auto,1"}, false};
+            steps << CommandStep{"hyprctl", {"eval", monitorEnableExpr(sec)}, false};
         if (primaryInternal) {
             steps << CommandStep{"omarchy", {"hyprland", "monitor", "internal", "mirror", "off"}, true};
             steps << CommandStep{"omarchy", {"hyprland", "monitor", "internal", "off"}, false};
         } else {
-            steps << CommandStep{"hyprctl", {"keyword", "monitor", primaryName + ",disable"}, false};
+            steps << CommandStep{"hyprctl", {"eval", monitorDisableExpr(primaryName)}, false};
         }
     }
 

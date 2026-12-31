@@ -8,7 +8,9 @@
 #include <QGuiApplication>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QJsonParseError>
 #include <QRegularExpression>
+#include <QSaveFile>
 #include <QStorageInfo>
 #include <QSysInfo>
 #include <algorithm>
@@ -201,6 +203,18 @@ void Backend::runQuery(const QString &program, const QStringList &args, SystemRu
     m_runner->run(program, args, std::move(callback), timeoutMs, false);
 }
 
+namespace {
+
+bool isHyprctlIpcError(const QString &program, const SystemRunner::Result &result) {
+    if (program != "hyprctl")
+        return false;
+    const QString reply = result.stdoutText.trimmed();
+    return reply.compare(QStringLiteral("unknown request"), Qt::CaseInsensitive) == 0
+           || reply.startsWith(QStringLiteral("error:"), Qt::CaseInsensitive);
+}
+
+} // namespace
+
 void Backend::runAction(const QString &program, const QStringList &args, const QString &successKey,
                         const QString &refreshTarget, int timeoutMs) {
     if (!m_runner)
@@ -221,7 +235,7 @@ void Backend::runAction(const QString &program, const QStringList &args, const Q
                 setStatus("missingTool", program, true);
             } else if (result.timedOut) {
                 setStatus("commandTimedOut", program, true);
-            } else if (result.exitCode != 0) {
+            } else if (result.exitCode != 0 || isHyprctlIpcError(program, result)) {
                 const QString detail = firstNonEmptyLine(result.stderrText.isEmpty() ? result.stdoutText : result.stderrText);
                 setStatus("actionFailed", detail.isEmpty() ? program : detail, true);
             } else if (!successKey.isEmpty()) {
@@ -261,7 +275,8 @@ void Backend::runSequence(const QList<CommandStep> &steps, const QString &succes
         m_runner->run(
             step.program, step.args,
             [this, step, index, refreshTarget, execStep](const SystemRunner::Result &result) {
-                if (!result.ok() && !step.ignoreFailure) {
+                const bool failed = !result.ok() || isHyprctlIpcError(step.program, result);
+                if (failed && !step.ignoreFailure) {
                     m_pendingOps = std::max(0, m_pendingOps - 1);
                     if (m_pendingOps == 0)
                         emit busyChanged();
@@ -284,6 +299,50 @@ void Backend::runSequence(const QList<CommandStep> &steps, const QString &succes
     };
 
     (*execStep)(0);
+}
+
+bool Backend::updateShellJson(const std::function<void(QJsonObject &)> &mutator) {
+    if (m_paths.shellJson.isEmpty())
+        return false;
+
+    QJsonObject root;
+    if (QFileInfo::exists(m_paths.shellJson)) {
+        QFile existing(m_paths.shellJson);
+        if (!existing.open(QIODevice::ReadOnly)) {
+            setStatus("actionFailed", existing.errorString(), true);
+            return false;
+        }
+        const QByteArray raw = existing.readAll();
+        if (!raw.trimmed().isEmpty()) {
+            QJsonParseError err;
+            const QJsonDocument parsed = QJsonDocument::fromJson(raw, &err);
+            if (err.error != QJsonParseError::NoError || !parsed.isObject()) {
+                const QString reason = err.error != QJsonParseError::NoError
+                                           ? QStringLiteral("Invalid shell.json (%1)").arg(err.errorString())
+                                           : QStringLiteral("Invalid shell.json (expected JSON object)");
+                setStatus("actionFailed", reason, true);
+                return false;
+            }
+            root = parsed.object();
+        }
+    }
+
+    mutator(root);
+
+    QDir().mkpath(QFileInfo(m_paths.shellJson).absolutePath());
+    markSelfWrite();
+    QSaveFile out(m_paths.shellJson);
+    out.setDirectWriteFallback(false);
+    if (!out.open(QIODevice::WriteOnly)) {
+        setStatus("actionFailed", out.errorString(), true);
+        return false;
+    }
+    out.write(QJsonDocument(root).toJson(QJsonDocument::Indented));
+    if (!out.commit()) {
+        setStatus("actionFailed", out.errorString(), true);
+        return false;
+    }
+    return true;
 }
 
 bool Backend::launchInTerminal(const QString &presentationCmd, const QStringList &fallbackArgs) {

@@ -503,7 +503,8 @@ private slots:
         runner.calls.clear();
         backend.setDisplayMode("primary");
         QVERIFY(runner.calls.contains("omarchy hyprland monitor internal mirror off"));
-        QVERIFY(runner.calls.contains("hyprctl keyword monitor HDMI-A-1,disable"));
+        QVERIFY(runner.calls.contains(
+            "hyprctl eval hl.monitor({ output = \"HDMI-A-1\", disabled = true })"));
 
         runner.calls.clear();
         backend.setDisplayMode("secondary");
@@ -778,19 +779,21 @@ private slots:
 
         runner.calls.clear();
         backend.setPointerSensitivity(0.5);
-        QVERIFY(runner.calls.contains("hyprctl keyword input:sensitivity 0.50"));
+        QVERIFY(runner.calls.contains("hyprctl eval hl.config({ input = { sensitivity = 0.50 } })"));
 
         backend.setAccelProfile("adaptive");
-        QVERIFY(runner.calls.contains("hyprctl keyword input:accel_profile adaptive"));
+        QVERIFY(runner.calls.contains("hyprctl eval hl.config({ input = { accel_profile = \"adaptive\" } })"));
 
         backend.setMouseScrollFactor(1.8);
-        QVERIFY(runner.calls.contains("hyprctl keyword input:scroll_factor 1.80"));
+        QVERIFY(runner.calls.contains("hyprctl eval hl.config({ input = { scroll_factor = 1.80 } })"));
 
         backend.setTouchpadScrollFactor(0.9);
-        QVERIFY(runner.calls.contains("hyprctl keyword input:touchpad:scroll_factor 0.90"));
+        QVERIFY(runner.calls.contains(
+            "hyprctl eval hl.config({ input = { touchpad = { scroll_factor = 0.90 } } })"));
 
         backend.setTouchpadTapToClick(false);
-        QVERIFY(runner.calls.contains("hyprctl keyword input:touchpad:tap-to-click false"));
+        QVERIFY(runner.calls.contains(
+            "hyprctl eval hl.config({ input = { touchpad = { tap_to_click = false } } })"));
 
         // Persisted Lua toggle file survives Hyprland reloads without touching input.lua.
         const QString luaPath = paths.togglesDir + "/hypr/settings-input.lua";
@@ -823,7 +826,11 @@ private slots:
         QCOMPARE(backend.pointerSensitivity(), 0.0);
         QCOMPARE(backend.mouseScrollFactor(), 1.0);
         QCOMPARE(backend.touchpadScrollFactor(), 0.4);
-        QVERIFY(runner.calls.contains("hyprctl keyword input:sensitivity 0.00"));
+        QVERIFY(runner.calls.contains(
+            "hyprctl eval hl.config({ input = { sensitivity = 0.00, accel_profile = \"adaptive\", "
+            "scroll_factor = 1.00, natural_scroll = false, left_handed = false, touchpad = { "
+            "scroll_factor = 0.40, natural_scroll = false, tap_to_click = true, "
+            "disable_while_typing = true } } })"));
     }
 
     void startupLazyLoadsAndNetworkReadsDnsAndBand() {
@@ -1068,7 +1075,14 @@ private slots:
         backend.setMonitorMode("eDP-1", "2560x1600@60");
         QVERIFY(runner.calls.contains("omarchy hyprland monitor resolution --monitor eDP-1 2560x1600@60"));
         backend.setVrrMode(1);
-        QVERIFY(runner.calls.contains("hyprctl keyword misc:vrr 1"));
+        QVERIFY(runner.calls.contains("hyprctl eval hl.config({ misc = { vrr = 1 } })"));
+
+        // Hyprctl IPC "unknown request" (even with exit 0) surfaces as an error instead of silent success.
+        runner.stub("hyprctl", {"eval", "hl.config({ misc = { vrr = 2 } })"}, "unknown request\n", 0);
+        backend.setVrrMode(2);
+        QCOMPARE(backend.statusKey(), QString("actionFailed"));
+        QCOMPARE(backend.statusIsError(), true);
+        QCOMPARE(backend.statusDetail(), QString("unknown request"));
 
         // Keyboard layout, repeat & custom keybinding
         QCOMPARE(backend.kbLayout(), QString("gb"));
@@ -1077,14 +1091,15 @@ private slots:
         QCOMPARE(backend.keybindings().size(), 2);
         runner.calls.clear();
         backend.setKeyboardLayout("us,dk", "intl");
-        QVERIFY(runner.calls.contains("hyprctl keyword input:kb_layout us,dk"));
+        QVERIFY(runner.calls.contains(
+            "hyprctl eval hl.config({ input = { kb_layout = \"us,dk\", kb_variant = \"intl\" } })"));
         backend.addCustomKeybinding("SUPER + SHIFT + S", "Settings", "settings");
         QVERIFY(runner.calls.contains("hyprctl reload"));
         QFile bf(paths.hyprBindingsLua);
         QVERIFY(bf.open(QIODevice::ReadOnly));
         QVERIFY(QString::fromUtf8(bf.readAll()).contains("o.bind(\"SUPER + SHIFT + S\", \"Settings\", \"settings\")"));
 
-        // Windows & Effects (CSS gaps parsing, live keyword, atomic Lua persistence)
+        // Windows & Effects (CSS gaps parsing, live Lua eval, atomic Lua persistence)
         QCOMPARE(backend.workspaceLayout(), QString("scrolling"));
         QCOMPARE(backend.gapsIn(), 6);
         QCOMPARE(backend.gapsOut(), 12);
@@ -1095,9 +1110,9 @@ private slots:
         QCOMPARE(backend.shadowRange(), 20);
         runner.calls.clear();
         backend.setGapsIn(10);
-        QVERIFY(runner.calls.contains("hyprctl keyword general:gaps_in 10"));
+        QVERIFY(runner.calls.contains("hyprctl eval hl.config({ general = { gaps_in = 10 } })"));
         backend.setBlurPasses(3);
-        QVERIFY(runner.calls.contains("hyprctl keyword decoration:blur:passes 3"));
+        QVERIFY(runner.calls.contains("hyprctl eval hl.config({ decoration = { blur = { passes = 3 } } })"));
         const QString winLuaPath = paths.togglesDir + "/hypr/settings-windows.lua";
         QVERIFY(QFileInfo::exists(winLuaPath));
         backend.resetWindowsSettings();
@@ -1501,6 +1516,56 @@ private slots:
         QCOMPARE(root.value("bar").toObject().value("position").toString(), QString("bottom"));
         QCOMPARE(root.value("idle").toObject().value("screensaver").toInt(), 120);
         QCOMPARE(root.value("idle").toObject().value("lock").toInt(), 1800);
+    }
+
+    void malformedShellJsonIsPreservedAndReportsError() {
+        QTemporaryDir dir;
+        FakeSystemRunner runner;
+        const Backend::Paths paths = tempPaths(dir);
+        const QByteArray brokenJson = R"({"bar":{"position":"bottom",}})";
+        write(paths.shellJson, brokenJson);
+
+        Backend backend(&runner, paths, false);
+
+        // Idle timers refuse to overwrite broken shell.json.
+        backend.setIdleTimers(120, 1800);
+        QCOMPARE(backend.statusKey(), QString("actionFailed"));
+        QCOMPARE(backend.statusIsError(), true);
+        QFile f1(paths.shellJson);
+        QVERIFY(f1.open(QIODevice::ReadOnly));
+        QCOMPARE(f1.readAll(), brokenJson);
+        f1.close();
+
+        // Clock format refuses to overwrite broken shell.json.
+        backend.dismissStatus();
+        backend.setClockFormat("HH:mm");
+        QCOMPARE(backend.statusKey(), QString("actionFailed"));
+        QCOMPARE(backend.statusIsError(), true);
+        QFile f2(paths.shellJson);
+        QVERIFY(f2.open(QIODevice::ReadOnly));
+        QCOMPARE(f2.readAll(), brokenJson);
+        f2.close();
+
+        // Night Light temperature refuses to overwrite broken shell.json.
+        backend.dismissStatus();
+        backend.setNightLightTemperature(3200);
+        QCOMPARE(backend.statusKey(), QString("actionFailed"));
+        QCOMPARE(backend.statusIsError(), true);
+        QFile f3(paths.shellJson);
+        QVERIFY(f3.open(QIODevice::ReadOnly));
+        QCOMPARE(f3.readAll(), brokenJson);
+        f3.close();
+
+        // Non-object JSON (e.g., an array) is also preserved without overwrite.
+        const QByteArray arrayJson = R"(["not","an","object"])";
+        write(paths.shellJson, arrayJson);
+        backend.dismissStatus();
+        backend.setIdleTimers(180, 900);
+        QCOMPARE(backend.statusKey(), QString("actionFailed"));
+        QCOMPARE(backend.statusIsError(), true);
+        QFile f4(paths.shellJson);
+        QVERIFY(f4.open(QIODevice::ReadOnly));
+        QCOMPARE(f4.readAll(), arrayJson);
     }
 
     void themeFallsBack() {

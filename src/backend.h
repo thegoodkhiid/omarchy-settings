@@ -6,6 +6,7 @@
 #include <QFileSystemWatcher>
 #include <QHash>
 #include <QImage>
+#include <QJsonObject>
 #include <QObject>
 #include <QSet>
 #include <QSize>
@@ -14,6 +15,7 @@
 #include <QTimer>
 #include <QUrl>
 #include <QVariantList>
+#include <functional>
 
 #include "avatarprovider.h"
 #include "filepicker.h"
@@ -739,9 +741,10 @@ private:
     void savePointerLuaOverride();
     void saveKeyboardLuaOverride();
     void saveWindowsLuaOverride();
-    void applyHyprPointerOption(const QString &option, const QString &value);
-    void applyHyprKeyboardOption(const QString &option, const QString &value);
-    void applyHyprWindowsOption(const QString &option, const QString &value);
+    void applyHyprPointerOption(const QString &luaExpr);
+    void applyHyprKeyboardOption(const QString &luaExpr);
+    void applyHyprWindowsOption(const QString &luaExpr);
+    bool updateShellJson(const std::function<void(QJsonObject &)> &mutator);
     void refreshLanguage();
     void refreshDefaults();
     void refreshApps();

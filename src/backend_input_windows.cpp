@@ -265,14 +265,14 @@ void Backend::saveKeyboardLuaOverride() {
         setStatus("actionFailed", out.errorString(), true);
 }
 
-void Backend::applyHyprPointerOption(const QString &option, const QString &value) {
+void Backend::applyHyprPointerOption(const QString &luaExpr) {
     savePointerLuaOverride();
-    runAction("hyprctl", {"keyword", option, value}, "", "");
+    runAction("hyprctl", {"eval", luaExpr}, "", "");
 }
 
-void Backend::applyHyprKeyboardOption(const QString &option, const QString &value) {
+void Backend::applyHyprKeyboardOption(const QString &luaExpr) {
     saveKeyboardLuaOverride();
-    runAction("hyprctl", {"keyword", option, value}, "", "");
+    runAction("hyprctl", {"eval", luaExpr}, "", "");
 }
 
 void Backend::setTouchpadEnabled(bool enabled) {
@@ -296,56 +296,66 @@ void Backend::setKeyboardTopRow(const QString &mode) {
 void Backend::setPointerSensitivity(double sensitivity) {
     m_pointerSensitivity = std::clamp(std::round(sensitivity * 20.0) / 20.0, -1.0, 1.0);
     emit inputChanged();
-    applyHyprPointerOption("input:sensitivity", QString::number(m_pointerSensitivity, 'f', 2));
+    applyHyprPointerOption(
+        QStringLiteral("hl.config({ input = { sensitivity = %1 } })").arg(QString::number(m_pointerSensitivity, 'f', 2)));
 }
 
 void Backend::setAccelProfile(const QString &profile) {
     const QString clean = (profile == "flat") ? QStringLiteral("flat") : QStringLiteral("adaptive");
     m_accelProfile = clean;
     emit inputChanged();
-    applyHyprPointerOption("input:accel_profile", clean);
+    applyHyprPointerOption(QStringLiteral("hl.config({ input = { accel_profile = \"%1\" } })").arg(clean));
 }
 
 void Backend::setMouseScrollFactor(double factor) {
     m_mouseScrollFactor = std::clamp(std::round(factor * 10.0) / 10.0, 0.2, 3.0);
     emit inputChanged();
-    applyHyprPointerOption("input:scroll_factor", QString::number(m_mouseScrollFactor, 'f', 2));
+    applyHyprPointerOption(
+        QStringLiteral("hl.config({ input = { scroll_factor = %1 } })").arg(QString::number(m_mouseScrollFactor, 'f', 2)));
 }
 
 void Backend::setMouseNaturalScroll(bool enabled) {
     m_mouseNaturalScroll = enabled;
     emit inputChanged();
-    applyHyprPointerOption("input:natural_scroll", enabled ? "true" : "false");
+    applyHyprPointerOption(
+        QStringLiteral("hl.config({ input = { natural_scroll = %1 } })").arg(enabled ? "true" : "false"));
 }
 
 void Backend::setMouseLeftHanded(bool enabled) {
     m_mouseLeftHanded = enabled;
     emit inputChanged();
-    applyHyprPointerOption("input:left_handed", enabled ? "true" : "false");
+    applyHyprPointerOption(
+        QStringLiteral("hl.config({ input = { left_handed = %1 } })").arg(enabled ? "true" : "false"));
 }
 
 void Backend::setTouchpadScrollFactor(double factor) {
     m_touchpadScrollFactor = std::clamp(std::round(factor * 10.0) / 10.0, 0.1, 2.0);
     emit inputChanged();
-    applyHyprPointerOption("input:touchpad:scroll_factor", QString::number(m_touchpadScrollFactor, 'f', 2));
+    applyHyprPointerOption(
+        QStringLiteral("hl.config({ input = { touchpad = { scroll_factor = %1 } } })")
+            .arg(QString::number(m_touchpadScrollFactor, 'f', 2)));
 }
 
 void Backend::setTouchpadNaturalScroll(bool enabled) {
     m_touchpadNaturalScroll = enabled;
     emit inputChanged();
-    applyHyprPointerOption("input:touchpad:natural_scroll", enabled ? "true" : "false");
+    applyHyprPointerOption(
+        QStringLiteral("hl.config({ input = { touchpad = { natural_scroll = %1 } } })").arg(enabled ? "true" : "false"));
 }
 
 void Backend::setTouchpadTapToClick(bool enabled) {
     m_touchpadTapToClick = enabled;
     emit inputChanged();
-    applyHyprPointerOption("input:touchpad:tap-to-click", enabled ? "true" : "false");
+    applyHyprPointerOption(
+        QStringLiteral("hl.config({ input = { touchpad = { tap_to_click = %1 } } })").arg(enabled ? "true" : "false"));
 }
 
 void Backend::setTouchpadDisableWhileTyping(bool enabled) {
     m_touchpadDisableWhileTyping = enabled;
     emit inputChanged();
-    applyHyprPointerOption("input:touchpad:disable_while_typing", enabled ? "true" : "false");
+    applyHyprPointerOption(
+        QStringLiteral("hl.config({ input = { touchpad = { disable_while_typing = %1 } } })")
+            .arg(enabled ? "true" : "false"));
 }
 
 void Backend::resetPointerSettings() {
@@ -365,50 +375,41 @@ void Backend::resetPointerSettings() {
         QFile::remove(m_paths.togglesDir + "/hypr/settings-input.lua");
     }
 
-    QList<CommandStep> steps = {
-        {"hyprctl", {"keyword", "input:sensitivity", "0.00"}, false},
-        {"hyprctl", {"keyword", "input:accel_profile", "adaptive"}, false},
-        {"hyprctl", {"keyword", "input:scroll_factor", "1.00"}, false},
-        {"hyprctl", {"keyword", "input:natural_scroll", "false"}, false},
-        {"hyprctl", {"keyword", "input:left_handed", "false"}, false},
-        {"hyprctl", {"keyword", "input:touchpad:scroll_factor", "0.40"}, false},
-        {"hyprctl", {"keyword", "input:touchpad:natural_scroll", "false"}, false},
-        {"hyprctl", {"keyword", "input:touchpad:tap-to-click", "true"}, false},
-        {"hyprctl", {"keyword", "input:touchpad:disable_while_typing", "true"}, false},
-    };
-    runSequence(steps, "saved", "input");
+    const QString resetLua = QStringLiteral(
+        "hl.config({ input = { sensitivity = 0.00, accel_profile = \"adaptive\", scroll_factor = 1.00, "
+        "natural_scroll = false, left_handed = false, touchpad = { scroll_factor = 0.40, "
+        "natural_scroll = false, tap_to_click = true, disable_while_typing = true } } })");
+    runAction("hyprctl", {"eval", resetLua}, "saved", "input");
 }
 
 void Backend::setKeyboardLayout(const QString &layout, const QString &variant) {
     QString cleanLayout = layout.trimmed();
-    cleanLayout.remove('"').remove('\\').remove('\n');
+    cleanLayout.remove('"').remove('\\').remove('\n').remove('\r');
     if (cleanLayout.isEmpty())
         return;
     QString cleanVariant = variant.trimmed();
-    cleanVariant.remove('"').remove('\\').remove('\n');
+    cleanVariant.remove('"').remove('\\').remove('\n').remove('\r');
 
     m_kbLayout = cleanLayout;
     m_kbVariant = cleanVariant;
     emit inputChanged();
     saveKeyboardLuaOverride();
 
-    QList<CommandStep> steps = {
-        {"hyprctl", {"keyword", "input:kb_layout", m_kbLayout}, false},
-        {"hyprctl", {"keyword", "input:kb_variant", m_kbVariant}, true},
-    };
-    runSequence(steps, "saved", "input");
+    const QString lua = QStringLiteral("hl.config({ input = { kb_layout = \"%1\", kb_variant = \"%2\" } })")
+                            .arg(m_kbLayout, m_kbVariant);
+    runAction("hyprctl", {"eval", lua}, "saved", "input");
 }
 
 void Backend::setRepeatRate(int rate) {
     m_repeatRate = std::clamp(rate, 10, 100);
     emit inputChanged();
-    applyHyprKeyboardOption("input:repeat_rate", QString::number(m_repeatRate));
+    applyHyprKeyboardOption(QStringLiteral("hl.config({ input = { repeat_rate = %1 } })").arg(m_repeatRate));
 }
 
 void Backend::setRepeatDelay(int delay) {
     m_repeatDelay = std::clamp(delay, 100, 1000);
     emit inputChanged();
-    applyHyprKeyboardOption("input:repeat_delay", QString::number(m_repeatDelay));
+    applyHyprKeyboardOption(QStringLiteral("hl.config({ input = { repeat_delay = %1 } })").arg(m_repeatDelay));
 }
 
 void Backend::addCustomKeybinding(const QString &keys, const QString &description, const QString &command) {
@@ -637,9 +638,9 @@ void Backend::saveWindowsLuaOverride() {
         setStatus("actionFailed", out.errorString(), true);
 }
 
-void Backend::applyHyprWindowsOption(const QString &option, const QString &value) {
+void Backend::applyHyprWindowsOption(const QString &luaExpr) {
     saveWindowsLuaOverride();
-    runAction("hyprctl", {"keyword", option, value}, "", "");
+    runAction("hyprctl", {"eval", luaExpr}, "", "");
 }
 
 void Backend::setWorkspaceLayout(const QString &layout) {
@@ -653,73 +654,81 @@ void Backend::setWorkspaceLayout(const QString &layout) {
 void Backend::setGapsIn(int px) {
     m_gapsIn = std::clamp(px, 0, 30);
     emit windowsChanged();
-    applyHyprWindowsOption("general:gaps_in", QString::number(m_gapsIn));
+    applyHyprWindowsOption(QStringLiteral("hl.config({ general = { gaps_in = %1 } })").arg(m_gapsIn));
 }
 
 void Backend::setGapsOut(int px) {
     m_gapsOut = std::clamp(px, 0, 40);
     emit windowsChanged();
-    applyHyprWindowsOption("general:gaps_out", QString::number(m_gapsOut));
+    applyHyprWindowsOption(QStringLiteral("hl.config({ general = { gaps_out = %1 } })").arg(m_gapsOut));
 }
 
 void Backend::setBorderSize(int px) {
     m_borderSize = std::clamp(px, 0, 8);
     emit windowsChanged();
-    applyHyprWindowsOption("general:border_size", QString::number(m_borderSize));
+    applyHyprWindowsOption(QStringLiteral("hl.config({ general = { border_size = %1 } })").arg(m_borderSize));
 }
 
 void Backend::setWindowRounding(int px) {
     m_windowRounding = std::clamp(px, 0, 24);
     emit windowsChanged();
-    applyHyprWindowsOption("decoration:rounding", QString::number(m_windowRounding));
+    applyHyprWindowsOption(QStringLiteral("hl.config({ decoration = { rounding = %1 } })").arg(m_windowRounding));
 }
 
 void Backend::setActiveOpacity(double opacity) {
     m_activeOpacity = std::clamp(std::round(opacity * 20.0) / 20.0, 0.5, 1.0);
     emit windowsChanged();
-    applyHyprWindowsOption("decoration:active_opacity", QString::number(m_activeOpacity, 'f', 2));
+    applyHyprWindowsOption(
+        QStringLiteral("hl.config({ decoration = { active_opacity = %1 } })")
+            .arg(QString::number(m_activeOpacity, 'f', 2)));
 }
 
 void Backend::setInactiveOpacity(double opacity) {
     m_inactiveOpacity = std::clamp(std::round(opacity * 20.0) / 20.0, 0.5, 1.0);
     emit windowsChanged();
-    applyHyprWindowsOption("decoration:inactive_opacity", QString::number(m_inactiveOpacity, 'f', 2));
+    applyHyprWindowsOption(
+        QStringLiteral("hl.config({ decoration = { inactive_opacity = %1 } })")
+            .arg(QString::number(m_inactiveOpacity, 'f', 2)));
 }
 
 void Backend::setDimInactive(bool enabled) {
     m_dimInactive = enabled;
     emit windowsChanged();
-    applyHyprWindowsOption("decoration:dim_inactive", enabled ? "true" : "false");
+    applyHyprWindowsOption(
+        QStringLiteral("hl.config({ decoration = { dim_inactive = %1 } })").arg(enabled ? "true" : "false"));
 }
 
 void Backend::setBlurEnabled(bool enabled) {
     m_blurEnabled = enabled;
     emit windowsChanged();
-    applyHyprWindowsOption("decoration:blur:enabled", enabled ? "true" : "false");
+    applyHyprWindowsOption(
+        QStringLiteral("hl.config({ decoration = { blur = { enabled = %1 } } })").arg(enabled ? "true" : "false"));
 }
 
 void Backend::setBlurSize(int size) {
     m_blurSize = std::clamp(size, 1, 20);
     emit windowsChanged();
-    applyHyprWindowsOption("decoration:blur:size", QString::number(m_blurSize));
+    applyHyprWindowsOption(QStringLiteral("hl.config({ decoration = { blur = { size = %1 } } })").arg(m_blurSize));
 }
 
 void Backend::setBlurPasses(int passes) {
     m_blurPasses = std::clamp(passes, 1, 6);
     emit windowsChanged();
-    applyHyprWindowsOption("decoration:blur:passes", QString::number(m_blurPasses));
+    applyHyprWindowsOption(QStringLiteral("hl.config({ decoration = { blur = { passes = %1 } } })").arg(m_blurPasses));
 }
 
 void Backend::setShadowEnabled(bool enabled) {
     m_shadowEnabled = enabled;
     emit windowsChanged();
-    applyHyprWindowsOption("decoration:shadow:enabled", enabled ? "true" : "false");
+    applyHyprWindowsOption(
+        QStringLiteral("hl.config({ decoration = { shadow = { enabled = %1 } } })").arg(enabled ? "true" : "false"));
 }
 
 void Backend::setShadowRange(int range) {
     m_shadowRange = std::clamp(range, 0, 40);
     emit windowsChanged();
-    applyHyprWindowsOption("decoration:shadow:range", QString::number(m_shadowRange));
+    applyHyprWindowsOption(
+        QStringLiteral("hl.config({ decoration = { shadow = { range = %1 } } })").arg(m_shadowRange));
 }
 
 void Backend::resetWindowsSettings() {
