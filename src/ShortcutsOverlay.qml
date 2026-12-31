@@ -33,21 +33,20 @@ Popup {
         Repeater {
             model: [
                 { keys: "Up / Down", action: qsTr("Switch settings category") },
-                { keys: "J / K", action: qsTr("Next or previous category") },
-                { keys: "1 / 2 / 3", action: qsTr("Switch tabs inside a page") },
+                { keys: "Ctrl+1 / 2 / 3", action: qsTr("Switch tabs inside a page") },
                 { keys: "Tab", action: qsTr("Move focus across controls") },
-                { keys: "/ or Ctrl+F", action: qsTr("Search settings") },
-                { keys: "R", action: qsTr("Refresh current page") },
+                { keys: qsTr("Type or Ctrl+F"), action: qsTr("Search settings") },
+                { keys: "Ctrl+R", action: qsTr("Refresh current page") },
                 { keys: "Escape", action: qsTr("Clear search or close dialog") },
                 { keys: "? or F1", action: qsTr("Show or hide the shortcuts") },
-                { keys: "Q", action: qsTr("Quit") }
+                { keys: "Ctrl+Q", action: qsTr("Quit") }
             ]
             delegate: RowLayout {
                 required property var modelData
                 spacing: 24
 
                 Label {
-                    Layout.preferredWidth: 104
+                    Layout.preferredWidth: 136
                     text: modelData.keys
                     color: theme.accent
                     font.bold: true

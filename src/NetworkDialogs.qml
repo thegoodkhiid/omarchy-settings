@@ -7,7 +7,7 @@ Item {
     id: root
     property bool rightToLeft: false
     property string pendingWifiSsid: ""
-    readonly property bool anyOpened: wifiPasswordDialog.opened || wifiShareDialog.opened
+    readonly property bool anyOpened: wifiPasswordDialog.visible || wifiShareDialog.visible
 
     function openWifiPassword(ssid) {
         pendingWifiSsid = ssid

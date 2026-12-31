@@ -1795,6 +1795,164 @@ private slots:
         QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join('\n')));
         QCoreApplication::removeTranslator(&translator);
     }
+
+    void typeToSearchFocusesAndRespectsContext() {
+        QTemporaryDir dir;
+        Translator translator(dir.path() + "/language");
+        QCoreApplication::installTranslator(&translator);
+        Theme theme(dir.path());
+        FakeSystemRunner runner;
+        const Backend::Paths paths = tempPaths(dir);
+        seedFakeSystem(runner, paths);
+        Backend backend(&runner, paths, false);
+        backend.refreshAll();
+
+        QQmlApplicationEngine engine;
+        auto *avatarProvider = new AvatarImageProvider();
+        backend.setAvatarProvider(avatarProvider);
+        engine.addImageProvider(QStringLiteral("avatar"), avatarProvider);
+        auto *qrProvider = new QrImageProvider();
+        backend.setQrProvider(qrProvider);
+        engine.addImageProvider(QStringLiteral("qr"), qrProvider);
+        QStringList warnings;
+        connect(&engine, &QQmlEngine::warnings, this, [&](const QList<QQmlError> &errors) {
+            for (const auto &error : errors)
+                warnings << error.toString();
+        });
+        engine.rootContext()->setContextProperty("translator", &translator);
+        engine.rootContext()->setContextProperty("theme", &theme);
+        engine.rootContext()->setContextProperty("backend", &backend);
+        engine.load(QUrl("qrc:/Main.qml"));
+        QVERIFY(!engine.rootObjects().isEmpty());
+        auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
+        QVERIFY(window);
+        QVERIFY(QTest::qWaitForWindowExposed(window));
+        window->requestActivate();
+        QVERIFY(QTest::qWaitForWindowActive(window));
+
+        auto *pageTitle = item(window->contentItem(), "pageTitle");
+        auto *search = item(window->contentItem(), "searchInput");
+        QVERIFY(pageTitle);
+        QVERIFY(search);
+        QVERIFY(!search->hasActiveFocus());
+
+        // Typing right after launch automatically focuses and fills the search field.
+        for (const char ch : QByteArray("battery"))
+            QTest::keyClick(window, ch);
+        QVERIFY(search->hasActiveFocus());
+        QCOMPARE(search->property("text").toString(), QString("battery"));
+        QCOMPARE(pageTitle->property("text").toString(), QString("Power & Battery"));
+
+        // Escape clears search and restores root focus so typing works immediately again.
+        QTest::keyClick(window, Qt::Key_Escape);
+        QCOMPARE(search->property("text").toString(), QString());
+        QVERIFY(!search->hasActiveFocus());
+
+        // Former single-letter shortcuts (q, r, k, digits) now feed type-to-search cleanly.
+        for (const char ch : QByteArray("qr"))
+            QTest::keyClick(window, ch);
+        QCOMPARE(search->property("text").toString(), QString("qr"));
+        QCOMPARE(pageTitle->property("text").toString(), QString("Wi-Fi & Network"));
+        QTest::keyClick(window, Qt::Key_Escape);
+
+        for (const char ch : QByteArray("reboot"))
+            QTest::keyClick(window, ch);
+        QCOMPARE(search->property("text").toString(), QString("reboot"));
+        QCOMPARE(pageTitle->property("text").toString(), QString("About"));
+        QTest::keyClick(window, Qt::Key_Escape);
+
+        for (const char ch : QByteArray("keyboard"))
+            QTest::keyClick(window, ch);
+        QCOMPARE(search->property("text").toString(), QString("keyboard"));
+        QCOMPARE(pageTitle->property("text").toString(), QString("Input & Devices"));
+        QTest::keyClick(window, Qt::Key_Escape);
+
+        // Bare Space when unfocused does not start a search, while space inside an active search works.
+        QTest::keyClick(window, Qt::Key_Space);
+        QVERIFY(!search->hasActiveFocus());
+        QCOMPARE(search->property("text").toString(), QString());
+
+        for (const char ch : QByteArray("night light"))
+            QTest::keyClick(window, ch);
+        QCOMPARE(search->property("text").toString(), QString("night light"));
+        QCOMPARE(pageTitle->property("text").toString(), QString("Display"));
+
+        // Pressing Enter unfocuses search; typing afterwards starts a fresh query instead of appending.
+        QTest::keyClick(window, Qt::Key_Return);
+        QVERIFY(!search->hasActiveFocus());
+        for (const char ch : QByteArray("sound"))
+            QTest::keyClick(window, ch);
+        QVERIFY(search->hasActiveFocus());
+        QCOMPARE(search->property("text").toString(), QString("sound"));
+        QCOMPARE(pageTitle->property("text").toString(), QString("Sound"));
+        QTest::keyClick(window, Qt::Key_Escape);
+
+        // Arrow Down works while search is focused and Enter preserves the stepped category.
+        for (const char ch : QByteArray("wi"))
+            QTest::keyClick(window, ch);
+        QCOMPARE(pageTitle->property("text").toString(), QString("Wi-Fi & Network"));
+        QTest::keyClick(window, Qt::Key_Down);
+        QCOMPARE(pageTitle->property("text").toString(), QString("Bluetooth"));
+        QTest::keyClick(window, Qt::Key_Return);
+        QCOMPARE(pageTitle->property("text").toString(), QString("Bluetooth"));
+        QTest::keyClick(window, Qt::Key_Escape);
+
+        // Typing inside another text input does not hijack into global search.
+        QMetaObject::invokeMethod(window, "navigateTo", Q_ARG(QVariant, QString("clock")));
+        QCOMPARE(pageTitle->property("text").toString(), QString("Language & Region"));
+        auto *clockField = item(window->contentItem(), "customClockFormatField");
+        QVERIFY(clockField);
+        clockField->forceActiveFocus();
+        QVERIFY(clockField->hasActiveFocus());
+        const QString beforeClockText = clockField->property("text").toString();
+        QTest::keyClick(window, 'x');
+        QVERIFY(clockField->hasActiveFocus());
+        QCOMPARE(search->property("text").toString(), QString());
+        QCOMPARE(clockField->property("text").toString(), beforeClockText + "x");
+        QTest::keyClick(window, Qt::Key_Escape);
+        QVERIFY(!clockField->hasActiveFocus());
+
+        // Typing while a modal overlay is open does not trigger background search.
+        auto *help = window->findChild<QObject *>("help");
+        QVERIFY(help);
+        QTest::keyClick(window, '?');
+        QTRY_VERIFY(help->property("opened").toBool());
+        QTest::keyClick(window, 'b');
+        QCOMPARE(search->property("text").toString(), QString());
+        QTest::keyClick(window, Qt::Key_Escape);
+        QTRY_VERIFY(!help->property("visible").toBool());
+
+        // Closing the modal overlay restores type-to-search immediately.
+        for (const char ch : QByteArray("bluetooth"))
+            QTest::keyClick(window, ch);
+        QVERIFY(search->hasActiveFocus());
+        QCOMPARE(search->property("text").toString(), QString("bluetooth"));
+        QCOMPARE(pageTitle->property("text").toString(), QString("Bluetooth"));
+        QTest::keyClick(window, Qt::Key_Escape);
+
+        // Opening a password dialog blocks type-to-search immediately (even before enter transition finishes)
+        // so typed secrets can never leak into the cleartext search box.
+        auto *wifiPassDialog = window->findChild<QObject *>("wifiPasswordDialog");
+        QVERIFY(wifiPassDialog);
+        QMetaObject::invokeMethod(wifiPassDialog, "open");
+        QVERIFY(wifiPassDialog->property("visible").toBool());
+        QTest::keyClick(window, 's');
+        QTest::keyClick(window, Qt::Key_F, Qt::ControlModifier);
+        QVERIFY(!search->hasActiveFocus());
+        QCOMPARE(search->property("text").toString(), QString());
+        QMetaObject::invokeMethod(wifiPassDialog, "close");
+        QTRY_VERIFY(!wifiPassDialog->property("visible").toBool());
+
+        // Type-to-search resumes cleanly once the dialog closes.
+        for (const char ch : QByteArray("sound"))
+            QTest::keyClick(window, ch);
+        QVERIFY(search->hasActiveFocus());
+        QCOMPARE(search->property("text").toString(), QString("sound"));
+        QCOMPARE(pageTitle->property("text").toString(), QString("Sound"));
+
+        QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join('\n')));
+        QCoreApplication::removeTranslator(&translator);
+    }
 };
 
 QTEST_MAIN(SettingsTests)

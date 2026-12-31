@@ -26,14 +26,14 @@ A modern, keyboard-first desktop settings application for [Omarchy](https://omar
 
 | Key | Action |
 |-----|--------|
-| `Up` / `Down` or `K` / `J` | Switch settings category |
-| `1` / `2` / `3` | Switch tabs inside a page |
+| Start typing, `/`, or `Ctrl+F` | Search settings & jump to tabs |
+| `Up` / `Down` | Switch settings category |
+| `Ctrl+1` / `Ctrl+2` / `Ctrl+3` | Switch tabs inside a page |
 | `Tab` | Move focus across controls |
-| `/` or `Ctrl+F` | Search settings & jump to tabs |
-| `R` or `Ctrl+R` | Refresh current page |
+| `Ctrl+R` | Refresh current page |
 | `Escape` | Clear search or close dialog |
 | `?` or `F1` | Show or hide keyboard shortcuts |
-| `Q` or `Ctrl+Q` | Quit |
+| `Ctrl+Q` | Quit |
 
 You can also open or focus a specific page directly from the command line (single-instance):
 

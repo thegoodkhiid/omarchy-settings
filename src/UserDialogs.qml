@@ -10,7 +10,7 @@ Item {
     property string pendingPasswordUser: ""
     property string passwordErrorText: ""
     property string addUserErrorText: ""
-    readonly property bool anyOpened: editNameDialog.opened || changePasswordDialog.opened || addUserDialog.opened
+    readonly property bool anyOpened: editNameDialog.visible || changePasswordDialog.visible || addUserDialog.visible
 
     function openEditName(username, currentFullName) {
         pendingEditUsername = username

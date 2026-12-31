@@ -21,17 +21,60 @@ ApplicationWindow {
     readonly property bool rightToLeft: Qt.application.layoutDirection === Qt.RightToLeft
     property int currentPage: 0
     property string searchQuery: ""
+    property bool searchManuallyStepped: false
     readonly property string currentCategoryId: categories[currentPage].id
 
-    // Single-key shortcuts are disabled while typing in any search field or dialog.
+    readonly property bool modalOpen: help.visible
+                                      || networkDialogs.anyOpened
+                                      || userDialogs.anyOpened
+                                      || systemDialogs.anyOpened
+
+    readonly property bool otherInputFocused: appsPage.hasFocusInput
+                                              || inputPage.hasFocusInput
+                                              || storagePage.hasFocusInput
+                                              || languagePage.hasFocusInput
+
+    // Type-to-search and global shortcuts defer while editing any text field or modal dialog.
     readonly property bool typing: searchField.inputActiveFocus
-                                   || appsPage.hasFocusInput
-                                   || inputPage.hasFocusInput
-                                   || storagePage.hasFocusInput
-                                   || languagePage.hasFocusInput
-                                   || networkDialogs.anyOpened
-                                   || userDialogs.anyOpened
-                                   || systemDialogs.anyOpened
+                                   || otherInputFocused
+                                   || modalOpen
+
+    function ensureRootFocus() {
+        if (!win.visible || win.modalOpen)
+            return
+        const f = win.activeFocusItem
+        if (f === null || f.parent === null || f === win.contentItem)
+            rootItem.forceActiveFocus()
+    }
+
+    function isTypeToSearchKey(event) {
+        if (win.typing)
+            return false
+        if ((event.modifiers & (Qt.ControlModifier | Qt.AltModifier | Qt.MetaModifier)) !== 0)
+            return false
+        if (event.key === Qt.Key_Space || event.key === Qt.Key_Tab || event.key === Qt.Key_Backtab
+                || event.key === Qt.Key_Return || event.key === Qt.Key_Enter
+                || event.key === Qt.Key_Escape || event.key === Qt.Key_Backspace
+                || event.key === Qt.Key_Delete)
+            return false
+        const text = event.text || ""
+        if (text.length === 0)
+            return false
+        if (/^[\x00-\x1F\x7F\s]+$/.test(text))
+            return false
+        if (text === "?" || text === "/")
+            return false
+        const focused = win.activeFocusItem
+        if (focused && (focused.cursorPosition !== undefined || focused.readOnly !== undefined))
+            return false
+        return true
+    }
+
+    onActiveFocusItemChanged: ensureRootFocus()
+    onModalOpenChanged: {
+        if (!modalOpen)
+            ensureRootFocus()
+    }
 
     readonly property var categories: [
         {
@@ -318,6 +361,7 @@ ApplicationWindow {
             }
         }
         const next = Math.max(0, Math.min(visibleCategories.length - 1, pos + delta))
+        win.searchManuallyStepped = true
         selectPage(visibleCategories[next].pageIndex)
     }
 
@@ -382,19 +426,25 @@ ApplicationWindow {
     // Keyboard navigation
     Shortcut { sequence: "?"; enabled: !win.typing; onActivated: help.opened ? help.close() : help.open() }
     Shortcut { sequence: "F1"; onActivated: help.opened ? help.close() : help.open() }
-    Shortcut { sequence: "Q"; enabled: !win.typing; onActivated: Qt.quit() }
     Shortcut { sequence: "Ctrl+Q"; onActivated: Qt.quit() }
-    Shortcut { sequence: "R"; enabled: !win.typing; onActivated: backend.refreshSection(win.currentCategoryId) }
-    Shortcut { sequence: "Ctrl+R"; onActivated: backend.refreshSection(win.currentCategoryId) }
+    Shortcut { sequence: "Ctrl+R"; enabled: !win.modalOpen; onActivated: backend.refreshSection(win.currentCategoryId) }
     Shortcut { sequence: "/"; enabled: !win.typing; onActivated: searchField.forceInputFocus() }
-    Shortcut { sequence: "Ctrl+F"; onActivated: searchField.forceInputFocus() }
-    Shortcut { sequence: "Up"; enabled: !win.typing && !help.opened; onActivated: win.stepCategory(-1) }
-    Shortcut { sequence: "Down"; enabled: !win.typing && !help.opened; onActivated: win.stepCategory(1) }
-    Shortcut { sequence: "K"; enabled: !win.typing && !help.opened; onActivated: win.stepCategory(-1) }
-    Shortcut { sequence: "J"; enabled: !win.typing && !help.opened; onActivated: win.stepCategory(1) }
+    Shortcut { sequence: "Ctrl+F"; enabled: !win.modalOpen; onActivated: searchField.forceInputFocus() }
     Shortcut {
-        sequence: "1"
-        enabled: !win.typing && !help.opened && (win.currentCategoryId === "input" || win.currentCategoryId === "storage" || win.currentCategoryId === "apps")
+        sequence: "Up"
+        enabled: !win.otherInputFocused && !win.modalOpen
+                 && !(win.activeFocusItem && win.activeFocusItem.popup !== undefined)
+        onActivated: win.stepCategory(-1)
+    }
+    Shortcut {
+        sequence: "Down"
+        enabled: !win.otherInputFocused && !win.modalOpen
+                 && !(win.activeFocusItem && win.activeFocusItem.popup !== undefined)
+        onActivated: win.stepCategory(1)
+    }
+    Shortcut {
+        sequence: "Ctrl+1"
+        enabled: !win.modalOpen && (win.currentCategoryId === "input" || win.currentCategoryId === "storage" || win.currentCategoryId === "apps")
         onActivated: {
             if (win.currentCategoryId === "input") inputPage.activeTab = "pointer"
             else if (win.currentCategoryId === "storage") storagePage.activeTab = "storage"
@@ -402,8 +452,8 @@ ApplicationWindow {
         }
     }
     Shortcut {
-        sequence: "2"
-        enabled: !win.typing && !help.opened && (win.currentCategoryId === "input" || win.currentCategoryId === "storage" || win.currentCategoryId === "apps")
+        sequence: "Ctrl+2"
+        enabled: !win.modalOpen && (win.currentCategoryId === "input" || win.currentCategoryId === "storage" || win.currentCategoryId === "apps")
         onActivated: {
             if (win.currentCategoryId === "input") inputPage.activeTab = "keyboard"
             else if (win.currentCategoryId === "storage") storagePage.activeTab = "processes"
@@ -411,8 +461,8 @@ ApplicationWindow {
         }
     }
     Shortcut {
-        sequence: "3"
-        enabled: !win.typing && !help.opened && (win.currentCategoryId === "input" || win.currentCategoryId === "apps")
+        sequence: "Ctrl+3"
+        enabled: !win.modalOpen && (win.currentCategoryId === "input" || win.currentCategoryId === "apps")
         onActivated: {
             if (win.currentCategoryId === "input") inputPage.activeTab = "bindings"
             else appsPage.activeTab = "plugins"
@@ -432,13 +482,22 @@ ApplicationWindow {
                 win.searchQuery = ""
                 searchField.clear()
             }
+            win.ensureRootFocus()
         }
     }
 
     Item {
+        id: rootItem
         anchors.fill: parent
+        focus: true
         LayoutMirroring.enabled: win.rightToLeft
         LayoutMirroring.childrenInherit: true
+        Keys.onPressed: function(event) {
+            if (win.isTypeToSearchKey(event)) {
+                searchField.startTyping(event.text)
+                event.accepted = true
+            }
+        }
 
         RowLayout {
             anchors.fill: parent
@@ -529,14 +588,16 @@ ApplicationWindow {
                         implicitHeight: 36
                         placeholderText: qsTr("Search settings…")
                         onAccepted: {
-                            if (win.matchingSettings.length > 0) {
+                            if (!win.searchManuallyStepped && win.matchingSettings.length > 0) {
                                 const top = win.matchingSettings[0]
                                 win.selectPage(top.pageIndex)
                                 win.applySubTab(top.pageId, top.tab)
                             }
                             clearInputFocus()
+                            win.ensureRootFocus()
                         }
                         onTextChanged: {
+                            win.searchManuallyStepped = false
                             win.searchQuery = text
                             if (win.matchingSettings.length > 0) {
                                 const top = win.matchingSettings[0]

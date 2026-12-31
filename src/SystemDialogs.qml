@@ -14,11 +14,11 @@ Item {
     property string pendingConfirmArg2: ""
     property string pendingConfirmArg3: ""
 
-    readonly property bool anyOpened: addBindingDialog.opened
-                                      || installThemeDialog.opened
-                                      || installPluginDialog.opened
-                                      || confirmActionDialog.opened
-                                      || displayRevertDialog.opened
+    readonly property bool anyOpened: addBindingDialog.visible
+                                      || installThemeDialog.visible
+                                      || installPluginDialog.visible
+                                      || confirmActionDialog.visible
+                                      || displayRevertDialog.visible
 
     function openAddBinding() { addBindingDialog.open() }
     function openInstallTheme() { installThemeDialog.open() }

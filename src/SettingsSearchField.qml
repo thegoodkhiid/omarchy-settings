@@ -11,7 +11,15 @@ Rectangle {
     readonly property bool inputActiveFocus: input.activeFocus
     signal accepted()
 
-    function forceInputFocus() { input.forceActiveFocus() }
+    function forceInputFocus() {
+        input.forceActiveFocus()
+        input.selectAll()
+    }
+    function startTyping(text) {
+        input.forceActiveFocus()
+        input.text = text
+        input.cursorPosition = input.text.length
+    }
     function clearInputFocus() { input.focus = false }
     function clear() {
         input.text = ""
