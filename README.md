@@ -46,7 +46,15 @@ settings keybindings
 
 ## Build & Install
 
-Requires `base-devel`, `cmake`, `pkgconf`, `qrencode`, `qt6-base`, `qt6-declarative`, `qt6-svg`, and `qt6-wayland` (most are preinstalled on Omarchy):
+> **Package status:** Official Omarchy packaging (`omarchy-settings-gui`) is currently pending review in [omacom/omarchy-pkgs#7161](https://github.com/omacom/omarchy-pkgs/pull/7161). Until it merges, you can build and install from source in a few seconds below.
+
+Install the build dependencies (most are preinstalled on Omarchy):
+
+```bash
+sudo pacman -S --needed base-devel cmake pkgconf qrencode qt6-base qt6-declarative qt6-svg qt6-wayland
+```
+
+Then clone, build, test, and install:
 
 ```bash
 git clone https://github.com/thegoodkhiid/omarchy-settings.git
@@ -61,3 +69,7 @@ To remove the local user installation later:
 ```bash
 xargs rm < build/install_manifest.txt
 ```
+
+## Feedback
+
+Found a bug or want a setting added? [Open an issue](https://github.com/thegoodkhiid/omarchy-settings/issues).
